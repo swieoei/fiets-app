@@ -314,6 +314,35 @@
     .lring b { font-size: 18px; }
     .lring small { font-size: 10px; }
   }
+  /* ---------- Markeerknop (motor reageert niet goed) en motorgrafiek per rit ---------- */
+  .display { position: relative; }
+  .mark-btn { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 16px; width: 36px; padding: 0; justify-content: center; color: #fbbf24; border-color: #4d3b0d; }
+  .lock-mark { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 16px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; padding: 0; min-height: 0; }
+  .lock-mark svg { width: 22px; height: 22px; }
+  .mark-btn[hidden], .lock-mark[hidden] { display: none; }
+  .flash { animation: markFlash .7s ease-out; }
+  @keyframes markFlash { from { box-shadow: 0 0 0 0 rgba(251, 191, 36, .85); } to { box-shadow: 0 0 0 16px rgba(251, 191, 36, 0); } }
+  @media (max-height: 600px) { .mark-btn { top: 6px; right: 12px; } .lock-mark { top: 6px; width: 36px; height: 36px; } }
+  .list li.ride-detail { display: block; padding-top: 0; border-top: 0; }
+  .list .grow[data-open] { cursor: pointer; }
+  .mc-read { font-size: 13px; color: var(--muted); min-height: 1.4em; margin: 2px 0 6px; font-variant-numeric: tabular-nums; }
+  .mchart svg { display: block; width: 100%; height: auto; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .mc-t { font-size: 11px; font-weight: 600; fill: var(--muted); }
+  .mc-a { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .mc-t, .mc-a { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+  .mc-grid { stroke: var(--line); stroke-width: 1; }
+  .mc-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .mc-area { opacity: .1; }
+  .mc-gap { fill: var(--muted); opacity: .14; }
+  .mc-mark { stroke: var(--bad); stroke-width: 1.5; }
+  .mc-flag { fill: var(--bad); }
+  .mc-cross { stroke: var(--muted); stroke-width: 1; }
+  .mc-dot { stroke: var(--card); stroke-width: 2; }
+  .mc-m { font-size: 10px; font-weight: 700; fill: #fff; }
+  .mc-m.ink { fill: #111; }
+  .legend { margin-top: 8px; }
+  .legend .lg-mark::before { background: var(--bad); border: 0; width: 3px; border-radius: 1px; }
+  .legend .lg-gap::before { background: var(--muted); opacity: .35; border-radius: 2px; }
 </style>
 </head>
 <body class="rit">
@@ -339,6 +368,7 @@
 </svg>
     <div class="lock" id="lock">
       <div class="lock-bg std" id="lock-bg"></div>
+      <button class="glass lock-mark" id="lock-mark" hidden aria-label="Markeer dit moment: de motor reageert niet goed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg></button>
       <div class="lock-stand glass" id="lock-stand" role="button" tabindex="0" aria-label="Ondersteuningsstand">River</div>
       <div class="lock-speed" aria-label="Snelheid"><span id="lock-int">0</span><span id="lock-dec">,0</span></div>
       <div class="lock-unit">KM/U</div>
@@ -355,6 +385,7 @@
       </div>
     </div>
     <div class="display" id="display">
+      <button class="bt-btn mark-btn" id="btn-mark" hidden aria-label="Markeer dit moment: de motor reageert niet goed"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg></button>
       <div class="disp-top">
         <div class="disp-left">
           <button class="bt-btn" id="btn-bt" aria-label="Fiets koppelen via Bluetooth">
@@ -441,15 +472,26 @@
         <input id="odo-input" type="number" inputmode="decimal" step="1" min="0">
         <button class="small" id="odo-save">Opslaan</button>
       </div>
-      <p class="hint">Neem de stand over van het display op je fiets; ritten tellen daarna automatisch op.</p>
+      <p class="hint">Neem de stand over van je fiets; ritten tellen daarna automatisch op.</p>
+      <div class="row" id="odo-motor" hidden style="align-items:center;margin-top:10px"></div>
     </div>
   </section>
 
   <!-- TOTAAL -->
   <section id="tab-stats" hidden>
+    <div class="card" id="bike-card" hidden>
+      <h2>Fiets</h2>
+      <div class="stats" id="bike-stats" style="margin-top:0"></div>
+      <p class="hint" id="bike-hint"></p>
+    </div>
     <div class="card">
       <h2>Alle ritten</h2>
       <div class="stats" id="tot-stats" style="margin-top:0"></div>
+    </div>
+    <div class="card" id="motor-card" hidden>
+      <h2>Trappen en accu</h2>
+      <div class="stats" id="motor-stats" style="margin-top:0"></div>
+      <p class="hint" id="motor-hint"></p>
     </div>
     <div class="card">
       <h2>Periode</h2>
@@ -610,6 +652,35 @@
       stat(hm(tMin), 'rijtijd'), stat(tMin ? nf(tKm / (tMin / 60)) : '-', 'gem. km/u'),
       stat(nf(longest, 1), 'langste rit (km)'), stat(nf(top), 'hoogste km/u'),
     ].join('');
+    // Fiets: wat de motor zelf bijhoudt (ook ritten zonder de app)
+    const mo = state.motor;
+    $('bike-card').hidden = !(mo && (mo.odo != null || mo.info));
+    if (mo) {
+      $('bike-stats').innerHTML = [
+        mo.odo != null ? stat(nf(mo.odo, 1), 'km kilometerstand') : '',
+        mo.info ? stat(`${mo.info.watt} W`, 'max. motorvermogen') : '',
+        mo.info ? stat(`${mo.info.nm} Nm`, 'max. koppel') : '',
+        mo.info ? stat(`${mo.info.wh} Wh`, 'accu') : '',
+      ].join('');
+      $('bike-hint').textContent = mo.odoAt ? `Uit de Fazua-motor, gelezen op ${dateStr(mo.odoAt)}. Telt ook ritten zonder de app.` : '';
+    }
+    // Trappen en accu: uit de motorlog van elke rit
+    const MR = R.filter((r) => r.motor);
+    $('motor-card').hidden = !(MR.length || hasMotorLog);
+    const kmAvg = (f) => { let s = 0, k = 0; for (const r of MR) { const v = f(r.motor); if (v != null) { s += v * r.km; k += r.km; } } return k ? s / k : null; };
+    const avgW = kmAvg((x) => x.w), avgC = kmAvg((x) => x.rpm);
+    let whSum = 0, kmSum = 0;
+    for (const r of MR) { const x = r.motor; if (x.bat0 != null && x.bat1 != null && x.bat1 <= x.bat0) { whSum += ((x.bat0 - x.bat1) / 100) * state.battery.cap; kmSum += r.km; } }
+    const topW = MR.reduce((a, r) => Math.max(a, r.motor.wMax || 0), 0), marks = MR.reduce((a, r) => a + (r.motor.marks || 0), 0);
+    $('motor-stats').innerHTML = [
+      stat(avgW != null ? `${Math.round(avgW)} W` : '-', 'gem. trapvermogen'),
+      stat(avgC != null ? Math.round(avgC) : '-', 'gem. trapfrequentie (omw/min)'),
+      stat(kmSum >= 1 ? nf(whSum / kmSum, 1) : '-', 'Wh per km uit de accu'),
+      stat(topW ? `${topW} W` : '-', 'hoogste trapvermogen'),
+    ].join('');
+    $('motor-hint').textContent = MR.length
+      ? `Over ${MR.length} ${MR.length === 1 ? 'rit' : 'ritten'} met motorlog${marks ? `, ${marks} keer gemarkeerd` : ''}. Tik in het logboek op een rit voor de grafiek.`
+      : 'Verschijnt na je eerste rit met motorlog.';
     const now = new Date(), y = new Date(now.getFullYear(), 0, 1).getTime(), m = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     $('per-stats').innerHTML = [
       stat(nf(sumKm(weekStart(Date.now())), 0), 'km deze week'), stat(nf(sumKm(m), 0), 'km deze maand'),
@@ -803,7 +874,7 @@
       addRide({ at: ride.started, end: ride.lastMove, km, mins: ride.moving / 60000, max: ride.max, mode: main, modes });
       toast(reason === 'idle' ? `5 min stilgestaan: rit van ${nf(km, 2)} km opgeslagen` : `Rit opgeslagen: ${nf(km, 2)} km`);
     } else toast(reason === 'idle' ? '5 min stilgestaan: rit gestopt (te kort om op te slaan)' : 'Rit te kort, niet opgeslagen');
-    Object.assign(ride, { active: false, paused: false, watch: null, last: null });
+    Object.assign(ride, { active: false, paused: false, watch: null, last: null, dist: 0, moving: 0, max: 0, byMode: {} }); // meters op nul voor de volgende rit
     updateWakeLock(); setButtons(); renderRide(0);
     $('gps-status').textContent = bike.connected ? 'Fiets verbonden. Rit start opnieuw na het opnieuw verbinden of met Start.' : 'Rit start vanzelf zodra je fiets verbonden is';
   }
@@ -963,6 +1034,7 @@
     $('btn-start').disabled = ride.active && !ride.paused;
     $('btn-pause').disabled = !ride.active || ride.paused;
     $('btn-stop').disabled = !ride.active;
+    $('btn-mark').hidden = $('lock-mark').hidden = !(canMark && ride.active);
   }
   function addRide(r) {
     r.id = Date.now();
@@ -970,6 +1042,175 @@
     state.odo += r.km;
     save(); renderOdo();
   }
+
+  /* ---------- Motor (Fazua): wat de aandrijving deelt ----------
+     De Android-app geeft de ruwe Bluetooth-waarden door en logt ze per rit; hier staat wat ze betekenen.
+     fd6d-05: kilometerteller (bytes 0-3, meter) · fd6d-06: max. vermogen (W), koppel (Nm), accu (0,01 Wh)
+     cp: Cycling Power (trapvermogen en trapomwentelingen) · fd6d-07: stand · bat: accu in % */
+  const hexBytes = (h) => { const a = []; for (let i = 0; i + 1 < h.length; i += 2) a.push(parseInt(h.slice(i, i + 2), 16)); return a; };
+  const u16 = (b, i) => b[i] | (b[i + 1] << 8);
+  const u32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
+  const MOTOR = {
+    odoKm(h) { if (!h || h.length < 8) return null; const v = u32(hexBytes(h), 0); return v === 0xffffffff ? null : v / 1000; },
+    info(h) { if (!h || h.length < 30) return null; const b = hexBytes(h); return { watt: u16(b, 11), nm: u16(b, 13), wh: Math.round(u16(b, 3) / 100) }; },
+    cp(h) {
+      const b = hexBytes(h); if (b.length < 4) return null;
+      const fl = u16(b, 0), w = u16(b, 2), r = { w: w > 32767 ? w - 65536 : w };
+      let i = 4; if (fl & 1) i += 1; if (fl & 4) i += 2; if (fl & 16) i += 6;
+      if (fl & 32 && b.length >= i + 4) { r.revs = u16(b, i); r.t = u16(b, i + 2); }
+      return r;
+    },
+  };
+  const canMark = !!(NATIVE && typeof NATIVE.mark === 'function');
+  const hasMotorLog = !!(NATIVE && typeof NATIVE.motorLog === 'function');
+
+  /** Motorlog (regels "ms,kanaal,waarde") omzetten naar meetreeksen. */
+  function parseMotorLog(text) {
+    const L = { gps: [], cp: [], mode: [], bat: [], odo: [], marks: [], gaps: [], end: 0 };
+    let cad = 0, lastCad = -1e9, prev = null, prevAt = -1e9, discAt = null;
+    for (const line of text.split('\n')) {
+      const a = line.indexOf(','), b = line.indexOf(',', a + 1);
+      if (a < 1 || b < 0) continue;
+      const ms = Number(line.slice(0, a)), ch = line.slice(a + 1, b), v = line.slice(b + 1);
+      if (!Number.isFinite(ms) || ch === '#') continue;
+      if (ms > L.end) L.end = ms;
+      if (ch === 'gps') { const sp = v.split(';')[0]; if (sp !== '') L.gps.push([ms, Number(sp) * 3.6]); }
+      else if (ch === 'cp') {
+        const r = MOTOR.cp(v); if (!r) continue;
+        if (r.revs != null) {
+          // trapfrequentie uit de omwentelingenteller (tijd in 1/1024 s); na een onderbreking opnieuw beginnen
+          if (prev && ms - prevAt < 10000) {
+            const dr = (r.revs - prev.revs) & 0xffff, dt = (r.t - prev.t) & 0xffff;
+            if (dr > 0 && dr < 20 && dt > 0) { cad = Math.min(200, (dr * 61440) / dt); lastCad = ms; }
+          }
+          prev = r; prevAt = ms;
+        }
+        if (ms - lastCad > 3000) cad = 0;
+        L.cp.push([ms, Math.max(0, r.w), cad]);
+      }
+      else if (ch === 'fd6d-07') L.mode.push([ms, parseInt(v.slice(0, 2), 16)]);
+      else if (ch === 'bat') { const p = parseInt(v.slice(0, 2), 16); if (p >= 0 && p <= 100) L.bat.push([ms, p]); }
+      else if (ch === 'fd6d-05') { const k = MOTOR.odoKm(v); if (k != null) L.odo.push([ms, k]); }
+      else if (ch === 'mark') L.marks.push(ms);
+      else if (ch === 'disc') { if (discAt == null) discAt = ms; }
+      else if (ch === 'conn' && discAt != null) { L.gaps.push([discAt, ms]); discAt = null; }
+    }
+    if (discAt != null) L.gaps.push([discAt, L.end]);
+    return L;
+  }
+  /** Samenvatting voor het logboek: gemiddelden tijdens het trappen, accu en motorkilometers. */
+  function motorSummary(L) {
+    let n = 0, sw = 0, sc = 0, wMax = 0;
+    for (const [, w, c] of L.cp) { if (c > 0) { n++; sw += w; sc += c; } if (w > wMax) wMax = w; }
+    const first = (a) => (a.length ? a[0][1] : null), last = (a) => (a.length ? a[a.length - 1][1] : null);
+    return { w: n ? Math.round(sw / n) : null, rpm: n ? Math.round(sc / n) : null, wMax: wMax || null,
+      bat0: first(L.bat), bat1: last(L.bat), odo0: first(L.odo), odo1: last(L.odo), marks: L.marks.length };
+  }
+
+  /* Grafiek per rit: drie kleine grafieken onder elkaar met dezelfde tijdas (snelheid, trapvermogen, trapfrequentie),
+     daaronder de stand. Markeringen als rode lijn met vlag, geen verbinding als grijs vlak. Tik of veeg voor waarden. */
+  const MODE_FILL = { Uit: 'light-dark(#d4d8d7, #f5f5f5)', Breeze: 'light-dark(#16a34a, #22c55e)', River: 'light-dark(#2563eb, #3b82f6)', Rocket: 'light-dark(#c026d3, #d946ef)' };
+  const CHART_INK = 'light-dark(#0f766e, #2dd4bf)';
+  const niceTop = (v, min) => [10, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000].find((n) => n >= Math.max(v, min)) || Math.ceil(v / 500) * 500;
+  const fmtMs = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+  function drawMotorChart(box, read, legend, L) {
+    const W = Math.max(260, box.clientWidth || 320), PL = 30, PR = 6, pw = W - PL - PR;
+    const end = Math.max(L.end, 60000), bin = Math.max(1000, Math.ceil(end / pw)), nb = Math.floor(end / bin) + 1;
+    const avg = (pts, k) => {
+      const s = new Float64Array(nb), c = new Uint32Array(nb);
+      for (const p of pts) { const i = Math.min(nb - 1, Math.floor(p[0] / bin)); s[i] += p[k]; c[i]++; }
+      return Array.from(s, (v, i) => (c[i] ? v / c[i] : null));
+    };
+    const hold = (a, ms) => { const g = Math.ceil(ms / bin); let li = -1e9, lv = null; return a.map((v, i) => { if (v != null) { li = i; lv = v; return v; } return i - li <= g ? lv : null; }); };
+    const offline = (i) => L.gaps.some(([a, b]) => i * bin + bin / 2 >= a && i * bin + bin / 2 < b);
+    const series = [
+      { t: 'Snelheid', u: 'km/u', d: hold(avg(L.gps, 1), 10000), min: 30, dec: 1 },
+      { t: 'Trapvermogen', u: 'W', d: hold(avg(L.cp, 1), 5000).map((v, i) => (offline(i) ? null : v)), min: 200, dec: 0, area: true },
+      { t: 'Trapfrequentie', u: 'omw/min', d: hold(avg(L.cp, 2), 5000).map((v, i) => (offline(i) ? null : v)), min: 100, dec: 0 },
+    ];
+    const TH = 16, PH = 54, SP = 10, BAND = 18, by = series.length * (TH + PH + SP), H = by + BAND + 18;
+    const x = (ms) => PL + (Math.min(Math.max(ms, 0), end) / end) * pw, bx = (i) => x(i * bin + bin / 2);
+    let svg = '', txt = '';
+    for (const [a, b] of L.gaps) svg += `<rect x="${x(a).toFixed(1)}" y="0" width="${Math.max(2, x(b) - x(a)).toFixed(1)}" height="${by - SP}" class="mc-gap"/>`;
+    series.forEach((s, k) => {
+      const t0 = k * (TH + PH + SP), vals = s.d.filter((v) => v != null), mx = vals.length ? Math.max(...vals) : 0;
+      s.y0 = t0 + TH; s.top = niceTop(mx, s.min);
+      txt += `<text x="${PL}" y="${t0 + 11}" class="mc-t">${s.t} · ${s.u}</text>`;
+      if (vals.length) txt += `<text x="${W - PR}" y="${t0 + 11}" class="mc-t" text-anchor="end">max ${nf(mx, s.dec)}</text>`;
+      svg += `<line x1="${PL}" x2="${W - PR}" y1="${s.y0}" y2="${s.y0}" class="mc-grid"/><line x1="${PL}" x2="${W - PR}" y1="${s.y0 + PH}" y2="${s.y0 + PH}" class="mc-grid"/>`;
+      svg += `<text x="${PL - 5}" y="${s.y0 + 4}" class="mc-a" text-anchor="end">${s.top}</text><text x="${PL - 5}" y="${s.y0 + PH}" class="mc-a" text-anchor="end">0</text>`;
+      let line = '', area = '', run = [];
+      const flush = () => { if (s.area && run.length > 1) area += `M${run[0][0]},${s.y0 + PH}L${run.map((p) => p.join(',')).join('L')}L${run[run.length - 1][0]},${s.y0 + PH}Z`; run = []; };
+      s.d.forEach((v, i) => {
+        if (v == null) { flush(); return; }
+        const p = [bx(i).toFixed(1), (s.y0 + PH - (Math.min(v, s.top) / s.top) * PH).toFixed(1)];
+        line += (run.length ? 'L' : 'M') + p.join(','); run.push(p);
+      });
+      flush();
+      if (area) svg += `<path d="${area}" class="mc-area" style="fill:${CHART_INK}"/>`;
+      if (line) svg += `<path d="${line}" class="mc-line" style="stroke:${CHART_INK}"/>`;
+    });
+    // stand: aaneengesloten blokken met 2px ruimte ertussen, naam erin als die past
+    const segs = [];
+    for (const [ms, idx] of L.mode) if (!segs.length || segs[segs.length - 1][1] !== idx) segs.push([ms, idx]);
+    const used = new Set();
+    segs.forEach(([ms, idx], i) => {
+      const m = MODES[idx] || 'onbekend', x0 = x(ms), w = x(i + 1 < segs.length ? segs[i + 1][0] : end) - x0 - 2;
+      if (w <= 0) return;
+      used.add(m);
+      svg += `<rect x="${x0.toFixed(1)}" y="${by}" width="${w.toFixed(1)}" height="${BAND}" rx="3" style="fill:${MODE_FILL[m] || 'var(--line)'}"/>`;
+      if (w >= 50) svg += `<text x="${(x0 + 6).toFixed(1)}" y="${by + 13}" class="mc-m${m === 'Uit' ? ' ink' : ''}">${m}</text>`;
+    });
+    const mins = end / 60000, step = [1, 2, 5, 10, 15, 20, 30, 60, 120].find((st) => mins / st <= 6) || 240;
+    for (let t = 0; t <= mins + 1e-9; t += step) svg += `<text x="${x(t * 60000).toFixed(1)}" y="${H - 3}" class="mc-a" text-anchor="${t === 0 ? 'start' : 'middle'}">${t === 0 ? '0 min' : t}</text>`;
+    for (const ms of L.marks) { const mx = x(ms).toFixed(1); svg += `<line x1="${mx}" x2="${mx}" y1="1" y2="${by - SP}" class="mc-mark"/><path d="M${mx},1v9l7,-3z" class="mc-flag"/>`; }
+    svg += txt;
+    svg += `<line id="mc-x" x1="0" x2="0" y1="0" y2="${by + BAND}" class="mc-cross" visibility="hidden"/>`;
+    svg += series.map((s, k) => `<circle id="mc-d${k}" r="4" class="mc-dot" style="fill:${CHART_INK}" visibility="hidden"/>`).join('');
+    const sum = motorSummary(L), maxSp = Math.max(0, ...series[0].d.filter((v) => v != null));
+    const label = `Motorgrafiek van de rit: snelheid tot ${nf(maxSp, 0)} km/u` + (sum.w != null ? `, gemiddeld trapvermogen ${sum.w} W, trapfrequentie ${sum.rpm} omw/min` : '') + (L.marks.length ? `, ${L.marks.length} gemarkeerd` : '');
+    box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${svg}</svg>`;
+    legend.innerHTML = [...used].map((m) => `<span style="--c:${MODE_FILL[m] || 'var(--line)'}">${m}</span>`).join('')
+      + (L.marks.length ? '<span class="lg-mark">markering</span>' : '') + (L.gaps.length ? '<span class="lg-gap">geen verbinding</span>' : '');
+    const hint = 'Tik of veeg over de grafiek voor de waarden';
+    read.textContent = hint;
+    const el = box.firstChild, cross = el.querySelector('#mc-x');
+    const modeAt = (ms) => { let m = null; for (const [t, idx] of segs) { if (t > ms) break; m = MODES[idx]; } return m; };
+    const show = (e) => {
+      const r = el.getBoundingClientRect(), k = W / r.width, px = (e.clientX - r.left) * k;
+      const ms = Math.max(0, Math.min(end, ((px - PL) / pw) * end)), i = Math.min(nb - 1, Math.floor(ms / bin)), cx = bx(i).toFixed(1);
+      cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
+      series.forEach((s, j) => {
+        const dot = el.querySelector('#mc-d' + j), v = s.d[i];
+        if (v == null) { dot.setAttribute('visibility', 'hidden'); return; }
+        dot.setAttribute('cx', cx); dot.setAttribute('cy', (s.y0 + PH - (Math.min(v, s.top) / s.top) * PH).toFixed(1)); dot.setAttribute('visibility', 'visible');
+      });
+      const near = L.marks.some((t) => Math.abs(t - ms) <= Math.max(2 * bin, 5000));
+      read.textContent = [fmtMs(ms), ...series.map((s) => (s.d[i] == null ? null : `${nf(s.d[i], s.dec)} ${s.u}`)), modeAt(ms), near ? '⚑ gemarkeerd' : null].filter(Boolean).join(' · ');
+    };
+    el.addEventListener('pointerdown', show);
+    el.addEventListener('pointermove', show);
+    el.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); el.querySelectorAll('.mc-dot').forEach((d) => d.setAttribute('visibility', 'hidden')); read.textContent = hint; });
+  }
+
+  /** Motorlog van een rit als bestand in Downloads (om te bewaren of te delen). */
+  function saveMotorLog(at) {
+    const t = hasMotorLog ? NATIVE.motorLog(String(at)) : '';
+    if (!t) { toast('Geen motorlog gevonden voor deze rit'); return; }
+    const d = new Date(at), p = (n) => String(n).padStart(2, '0');
+    const name = `scayo-motorlog-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.csv`;
+    toast(NATIVE.saveFile(name, t) ? `Bewaard in Downloads: ${name}` : 'Bewaren lukte niet');
+  }
+
+  /* Markeren: tik als de motor niet goed reageert; het moment komt in de motorlog en in de grafiek. */
+  function markMoment(btn) {
+    if (!canMark || !ride.active) return;
+    NATIVE.mark();
+    btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash');
+    toast('Gemarkeerd: je ziet dit moment terug in de grafiek van de rit');
+  }
+  $('btn-mark').addEventListener('click', (e) => markMoment(e.currentTarget));
+  $('lock-mark').addEventListener('click', (e) => markMoment(e.currentTarget));
 
   /* ---------- Android-app ----------
      De app doet Bluetooth en GPS zelf, ook met het scherm uit of de app dicht.
@@ -986,8 +1227,14 @@
     bike.connected = !!s.connected;
     bike.modeFromBike = !!(s.connected && s.mode);
     power.charging = !!s.charging;
-    const r = s.ride || {};
-    Object.assign(ride, { active: !!r.active, paused: !!r.paused, dist: r.dist || 0, moving: r.moving || 0, max: r.max || 0, started: r.started || 0, lastMove: r.lastMove || 0 });
+    const r = s.ride || {}, on = !!r.active; // geen rit: meters op nul, elke rit begint schoon
+    Object.assign(ride, { active: on, paused: !!r.paused, dist: on ? r.dist || 0 : 0, moving: on ? r.moving || 0 : 0, max: on ? r.max || 0 : 0, started: r.started || 0, lastMove: r.lastMove || 0 });
+    const raw = s.raw || {}, odo = MOTOR.odoKm(raw['fd6d-05']), info = MOTOR.info(raw['fd6d-06']), mo = state.motor || {};
+    if ((odo != null && odo !== mo.odo) || (info && JSON.stringify(info) !== JSON.stringify(mo.info))) {
+      state.motor = Object.assign({}, mo, odo != null ? { odo, odoAt: s.odoAt || Date.now() } : {}, info ? { info } : {});
+      save();
+      if (!$('tab-stats').hidden) renderStats();
+    }
     btUI(s.name || state.bike?.name || 'Fiets', s.status || '');
     setButtons();
     renderRide(r.active && !r.paused ? r.speed || 0 : 0);
@@ -1002,6 +1249,7 @@
     for (const r of list) {
       if (state.rides.some((x) => x.at === r.at)) continue; // al eerder overgenomen
       const rit = { id: r.id, at: r.at, end: r.end, km: r.km, mins: r.mins, max: r.max, mode: r.mode, modes: r.modes };
+      if (hasMotorLog) { try { const t = NATIVE.motorLog(String(r.at)); if (t) rit.motor = motorSummary(parseMotorLog(t)); } catch {} }
       state.rides.push(rit); state.odo += r.km; added.push(rit);
     }
     state.rides.sort((a, b) => b.at - a.at);
@@ -1038,20 +1286,59 @@
 
     $('ride-list').innerHTML = state.rides.length ? state.rides.slice(0, 50).map((r) => `
       <li>
-        <div class="grow">
+        <div class="grow" data-open="${r.id}" role="button" tabindex="0" aria-expanded="${openRide === r.id}">
           <div class="title">${nf(r.km, 1)} km${r.mins ? ` · ${Math.round(r.mins)} min` : ''}</div>
-          <div class="sub">${dateStr(r.at)} · ${esc(r.mode)}${r.mins ? ` · gem. ${nf(r.km / (r.mins / 60))} km/u` : ''}</div>
+          <div class="sub">${dateStr(r.at)} · ${esc(r.mode)}${r.mins ? ` · gem. ${nf(r.km / (r.mins / 60))} km/u` : ''}${r.motor ? ' · motorlog' : ''}</div>
         </div>
         <button class="small danger" data-del="${r.id}" aria-label="Rit verwijderen">✕</button>
-      </li>`).join('') : '<li class="empty">Nog geen ritten. Start een rit of voeg er een toe.</li>';
+      </li>${openRide === r.id ? `<li class="ride-detail">${rideDetail(r)}</li>` : ''}`).join('') : '<li class="empty">Nog geen ritten. Start een rit of voeg er een toe.</li>';
     $('odo-input').value = Math.round(state.odo);
+    const mo = state.motor;
+    $('odo-motor').hidden = !(mo && mo.odo != null);
+    if (mo && mo.odo != null) $('odo-motor').innerHTML = `<span class="hint" style="margin:0">Volgens de motor: <b>${nf(mo.odo, 1)} km</b></span><button class="small" id="odo-take">Overnemen</button>`;
+    const open = openRide != null && state.rides.find((r) => r.id === openRide), box = $('mchart');
+    if (open && box) {
+      const t = NATIVE.motorLog(String(open.at));
+      if (t) drawMotorChart(box, $('mc-read'), $('mc-legend'), parseMotorLog(t));
+      else box.closest('.ride-detail').querySelector('.mc-wrap').innerHTML = '<p class="hint" style="margin:0 0 4px">De motorlog van deze rit is niet meer bewaard (Scayo bewaart de laatste 30 ritten).</p>';
+    }
   }
+  let openRide = null;
+  function rideDetail(r) {
+    const m = r.motor, cap = state.battery.cap, out = [];
+    const stat = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
+    if (m) {
+      if (m.w != null) out.push(stat(`${m.w} W`, 'gem. trapvermogen'));
+      if (m.rpm != null) out.push(stat(m.rpm, 'gem. trapfrequentie (omw/min)'));
+      if (m.bat0 != null && m.bat1 != null && m.bat1 <= m.bat0) {
+        const used = m.bat0 - m.bat1, wh = (used / 100) * cap;
+        out.push(stat(`${m.bat0} → ${m.bat1}%`, `accu, ${nf(wh, 0)} Wh verbruikt`));
+        if (r.km >= 1 && used > 0) out.push(stat(nf(wh / r.km, 1), 'Wh per km'));
+      }
+      if (m.odo0 != null && m.odo1 != null) out.push(stat(nf(m.odo1 - m.odo0, 1), 'km volgens de motor'));
+      if (m.wMax) out.push(stat(`${m.wMax} W`, 'hoogste trapvermogen'));
+      if (m.marks) out.push(stat(m.marks, 'keer gemarkeerd'));
+    }
+    const stats = out.length ? `<div class="stats" style="margin:0 0 10px">${out.join('')}</div>` : '';
+    if (!m) return '<p class="hint" style="margin:0 0 4px">Geen motorgegevens bij deze rit. Scayo neemt ze op als je fiets verbonden is (vanaf versie 1.3).</p>';
+    if (!hasMotorLog) return stats + '<p class="hint" style="margin:0 0 4px">De grafiek van deze rit zie je in Scayo.</p>';
+    return stats + `<div class="mc-wrap"><div class="mc-read" id="mc-read" aria-live="polite"></div><div class="mchart" id="mchart"></div><div class="legend" id="mc-legend"></div>
+      <div class="row" style="margin-top:10px"><button class="small" data-savelog="${r.at}">Motorlog bewaren</button></div></div>`;
+  }
+  $('ride-list').addEventListener('keydown', (e) => {
+    const op = e.target.closest('[data-open]');
+    if (op && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); op.click(); }
+  });
   $('maint-list').addEventListener('click', (e) => {
     const id = Number(e.target.dataset.done); if (!id) return;
     const m = state.maint.find((x) => x.id === id);
     m.lastKm = state.odo; m.lastAt = Date.now(); save(); renderLog(); toast(`${m.name}: afgevinkt`);
   });
   $('ride-list').addEventListener('click', (e) => {
+    const sv = e.target.closest('[data-savelog]');
+    if (sv) { saveMotorLog(Number(sv.dataset.savelog)); return; }
+    const op = !e.target.dataset.del && e.target.closest('[data-open]');
+    if (op) { const oid = Number(op.dataset.open); openRide = openRide === oid ? null : oid; renderLog(); return; }
     const id = Number(e.target.dataset.del); if (!id) return;
     const r = state.rides.find((x) => x.id === id);
     if (!confirm(`Rit van ${nf(r.km, 1)} km verwijderen?`)) return;
@@ -1071,6 +1358,10 @@
     if (!km || km <= 0) { toast('Vul een afstand in'); return; }
     addRide({ at: d ? new Date(d + 'T12:00').getTime() : Date.now(), km, mins: 0, max: 0, mode: $('r-mode').value });
     $('r-km').value = ''; renderLog(); toast('Rit toegevoegd');
+  });
+  $('odo-motor').addEventListener('click', (e) => {
+    if (e.target.id !== 'odo-take' || state.motor?.odo == null) return;
+    $('odo-input').value = Math.round(state.motor.odo); $('odo-save').click();
   });
   $('odo-save').addEventListener('click', () => {
     const v = Number($('odo-input').value);

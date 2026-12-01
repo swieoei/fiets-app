@@ -18,7 +18,8 @@ import java.util.UUID
 /**
  * Bluetooth-verbinding met de Fazua-aandrijving (Gazelle Cayo):
  * accu via Battery Service 0x180F, stand via de open dienst 0xFD6D (byte 0 van characteristic 7).
- * De versleutelde Fazua-dienst (f1480001…) blijft onaangeroerd: die vraagt om koppelen.
+ * Daarnaast alle andere waarden van 0xFD6D, Cycling Power en Speed/Cadence, ruw voor de motorlog;
+ * de web-pagina ontcijfert ze. De versleutelde Fazua-dienst (f1480001…) blijft onaangeroerd: die vraagt om koppelen.
  */
 @SuppressLint("MissingPermission")
 class BikeGatt(private val ctx: Context, private val listener: Listener) {
@@ -28,6 +29,8 @@ class BikeGatt(private val ctx: Context, private val listener: Listener) {
         fun onBikeDisconnected(wasConnected: Boolean)
         fun onBikeBattery(pct: Int)
         fun onBikeMode(index: Int)
+        /** Elke waarde van de fiets, ruw: kanaal "fd6d-01".."fd6d-0d", "cp", "csc" of "bat". */
+        fun onBikeData(ch: String, value: ByteArray)
     }
 
     companion object {
@@ -37,7 +40,23 @@ class BikeGatt(private val ctx: Context, private val listener: Listener) {
         val FAZUA_SVC: UUID = UUID.fromString("0000fd6d-0000-1000-8000-00805f9b34fb")
         val FAZUA_MODE: UUID = UUID.fromString("00000007-abab-4499-b9d7-d0efc0d06477")
         val CYCLING_POWER: UUID = UUID.fromString("00001818-0000-1000-8000-00805f9b34fb")
+        val CP_MEAS: UUID = UUID.fromString("00002a63-0000-1000-8000-00805f9b34fb")
+        val CSC_SVC: UUID = UUID.fromString("00001816-0000-1000-8000-00805f9b34fb")
+        val CSC_MEAS: UUID = UUID.fromString("00002a5b-0000-1000-8000-00805f9b34fb")
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private const val FAZUA_BASE = "-abab-4499-b9d7-d0efc0d06477"
+
+        /** Korte naam van een waarde voor de motorlog, of null als die niet gelogd wordt. */
+        fun channel(uuid: UUID): String? {
+            val u = uuid.toString()
+            return when {
+                uuid == BAT_LEVEL -> "bat"
+                uuid == CP_MEAS -> "cp"
+                uuid == CSC_MEAS -> "csc"
+                u.endsWith(FAZUA_BASE) && u.startsWith("000000") -> "fd6d-" + u.substring(6, 8)
+                else -> null
+            }
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -124,9 +143,18 @@ class BikeGatt(private val ctx: Context, private val listener: Listener) {
                 if (g !== gatt) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) { g.disconnect(); return@post }
                 val bat = g.getService(BAT_SVC)?.getCharacteristic(BAT_LEVEL)
-                val mode = g.getService(FAZUA_SVC)?.getCharacteristic(FAZUA_MODE)
+                val fazua = g.getService(FAZUA_SVC)
+                val mode = fazua?.getCharacteristic(FAZUA_MODE)
+                // eerst wat het scherm nodig heeft: accu en stand
                 bat?.let { c -> op { g.readCharacteristic(c) }; op { subscribe(g, c) } }
                 mode?.let { c -> op { g.readCharacteristic(c) }; op { subscribe(g, c) } }
+                // daarna alles wat de motor verder deelt: kilometerteller, accu-details, trapvermogen, cadans
+                fazua?.characteristics?.filter { it.uuid != FAZUA_MODE }?.forEach { c ->
+                    if (c.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) op { g.readCharacteristic(c) }
+                    if (c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) op { subscribe(g, c) }
+                }
+                g.getService(CYCLING_POWER)?.getCharacteristic(CP_MEAS)?.let { c -> op { subscribe(g, c) } }
+                g.getService(CSC_SVC)?.getCharacteristic(CSC_MEAS)?.let { c -> op { subscribe(g, c) } }
                 listener.onBikeReady(bat != null, mode != null)
                 next()
             }
@@ -174,6 +202,7 @@ class BikeGatt(private val ctx: Context, private val listener: Listener) {
 
     private fun deliver(uuid: UUID, v: ByteArray) {
         if (v.isEmpty()) return
+        channel(uuid)?.let { listener.onBikeData(it, v) }
         val b = v[0].toInt() and 0xff
         when (uuid) {
             BAT_LEVEL -> if (b in 0..100) listener.onBikeBattery(b)

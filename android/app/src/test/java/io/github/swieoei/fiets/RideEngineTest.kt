@@ -72,6 +72,11 @@ class RideEngineTest {
         assertEquals(0.72, r.km, 0.002)
         assertEquals("River", r.mode)
         assertFalse(e.active)
+        // meters op het scherm weer op nul voor de volgende rit
+        assertEquals(0.0, e.dist, 0.0)
+        assertEquals(0L, e.moving)
+        assertEquals(0.0, e.maxSpeed, 0.0)
+        assertTrue(e.byMode.isEmpty())
     }
 
     @Test

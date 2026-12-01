@@ -42,6 +42,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         const val ACT_STOP = "stop"
         const val ACT_PAUSE = "pause"
         const val ACT_RESUME = "resume"
+        const val ACT_MARK = "mark"
         private const val CHANNEL = "rit"
         private const val CHANNEL_DONE = "ritten"
         private const val NOTIF_ID = 7
@@ -62,6 +63,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
 
     private lateinit var store: Store
     private lateinit var bike: BikeGatt
+    private lateinit var motorLog: MotorLog
     private val engine = RideEngine()
     private val main = Handler(Looper.getMainLooper())
     private var lm: LocationManager? = null
@@ -84,6 +86,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         super.onCreate()
         store = Store(this)
         bike = BikeGatt(this, this)
+        motorLog = MotorLog(MotorLog.dir(this))
         lm = getSystemService(LocationManager::class.java)
         channels()
         Live.running = true
@@ -104,8 +107,9 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         when (intent?.action) {
             ACT_START -> { manual = !bike.connected; startRide(now) }
             ACT_STOP -> { stopRide(); autoStart = false }
-            ACT_PAUSE -> engine.pause()
-            ACT_RESUME -> engine.resume(now)
+            ACT_PAUSE -> { if (engine.active && !engine.paused) motorLog.event("pause", now); engine.pause() }
+            ACT_RESUME -> { if (engine.paused) motorLog.event("resume", now); engine.resume(now) }
+            ACT_MARK -> if (engine.active) motorLog.event("mark", now)
             ACT_GONE -> if (!bike.connected && !engine.active) { shutdown(); return START_NOT_STICKY }
         }
         if (intent?.action != ACT_GONE) searchSince = now
@@ -151,6 +155,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         if (!name.isNullOrBlank()) store.name = name
         Live.status = "Verbonden"
         offlineSince = 0
+        if (engine.active) motorLog.event("conn", System.currentTimeMillis())
         updateGps()
         publish(true)
     }
@@ -166,7 +171,9 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
     }
 
     override fun onBikeDisconnected(wasConnected: Boolean) {
+        Live.raw.clear()
         if (wasConnected) {
+            if (engine.active) motorLog.event("disc", System.currentTimeMillis())
             Live.status = "Verbinding kwijt, zoeken…"
             offlineSince = System.currentTimeMillis()
             searchSince = offlineSince
@@ -184,11 +191,19 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         if (m != store.mode) { store.setMode(m, System.currentTimeMillis()); publish(true) }
     }
 
+    override fun onBikeData(ch: String, value: ByteArray) {
+        val hex = value.toHex()
+        val now = System.currentTimeMillis()
+        if (Live.raw.put(ch, hex) != hex && ch in Live.PERSIST) store.setRaw(ch, hex, now)
+        if (engine.active) motorLog.data(ch, hex, now)
+    }
+
     // ---------- rit ----------
 
     private fun startRide(now: Long) {
         if (engine.active) return
         engine.start(now)
+        motorLog.start(engine.started, HashMap(Live.raw), now)
         anchor = null
         engine.gps = if (gpsAllowed()) "Rit gestart. GPS zoeken…" else "Rit gestart. Sta locatie 'altijd' toe, anders meet GPS niet op de achtergrond"
         wakeOn()
@@ -197,6 +212,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
     }
 
     private fun stopRide() {
+        motorLog.stop(System.currentTimeMillis())
         val rec = engine.finish(store.mode ?: "River")
         if (rec != null) {
             store.addPending(rec)
@@ -244,6 +260,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
                 engine.onFix(f, mode)
             }
         }
+        if (engine.active) motorLog.gps(f)
         if (engine.active && now - lastSaved > 10_000) saveRide()
         publish(false)
     }
@@ -285,7 +302,8 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
             engine.restore(o.getDouble("dist"), o.getLong("moving"), o.getDouble("max"), o.getLong("started"), o.getLong("lastMove"), o.optBoolean("paused"), byMode)
             manual = o.optBoolean("manual")
             // app was te lang weg: rit nu afsluiten (eindtijd = laatste beweging)
-            if (engine.idleExpired(System.currentTimeMillis())) stopRide() else wakeOn()
+            if (engine.idleExpired(System.currentTimeMillis())) stopRide()
+            else { wakeOn(); motorLog.start(engine.started, HashMap(Live.raw), System.currentTimeMillis()) }
         } catch (e: Exception) {
             store.activeRide = null
         }
@@ -388,6 +406,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
 
     private fun cleanup() {
         if (engine.active) saveRide()
+        motorLog.close()
         bike.close()
         lm?.removeUpdates(this); gpsOn = false
         wakeOff()

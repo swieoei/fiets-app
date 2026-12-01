@@ -41,6 +41,11 @@ class Store(ctx: Context) {
     val presentAt: Long get() = p.getLong("presentAt", 0)
     fun setPresent(yes: Boolean, at: Long) = p.edit().putBoolean("present", yes).putLong("presentAt", at).apply()
 
+    /** Laatste ruwe motorwaarden die ook zonder verbinding getoond worden (kilometerteller, vaste gegevens). */
+    fun setRaw(ch: String, hex: String, at: Long) = p.edit().putString("raw_$ch", hex).putLong("rawAt_$ch", at).apply()
+    fun raw(ch: String): String? = p.getString("raw_$ch", null)
+    fun rawAt(ch: String): Long = p.getLong("rawAt_$ch", 0)
+
     var activeRide: String?
         get() = p.getString("activeRide", null)
         set(v) = p.edit().putString("activeRide", v).apply()
@@ -100,9 +105,16 @@ object Live {
     @Volatile var status = ""
     @Volatile var gps = ""
     @Volatile var ride = "{}"
+    /** Laatste ruwe waarde per kanaal van de fiets (zie BikeGatt.channel); de web-pagina ontcijfert ze. */
+    val raw = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Kanalen die (bijna) niet veranderen: bewaard, zodat ze ook zonder fiets te zien zijn. */
+    val PERSIST = setOf("fd6d-04", "fd6d-05", "fd6d-06", "fd6d-0b", "fd6d-0c", "fd6d-0d")
 
     fun json(store: Store): String {
         val paired = store.mac != null
+        val r = JSONObject()
+        PERSIST.forEach { ch -> store.raw(ch)?.let { r.put(ch, it) } }
+        if (running && connected) raw.forEach { (k, v) -> r.put(k, v) }
         return JSONObject()
             .put("paired", paired)
             .put("running", running)
@@ -117,6 +129,8 @@ object Live {
             .put("gps", if (running) gps else if (paired) "Rit start vanzelf zodra je fiets aan staat" else "Tik op het Bluetooth-icoon om je fiets te koppelen")
             .put("pending", store.pendingCount())
             .put("bgLocation", store.backgroundLocation())
+            .put("raw", r)
+            .put("odoAt", store.rawAt("fd6d-05"))
             .toString()
     }
 }

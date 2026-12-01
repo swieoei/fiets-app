@@ -21,6 +21,7 @@ In `android/` staat de Android-app Scayo (Kotlin, geen extra bibliotheken) die d
 - GPS-afstand, rijtijd en de stop na 5 minuten stilstand werken zoals in de web-app (`RideEngine`, met tests in `app/src/test`). Blijft de fiets aan na zo'n stop, dan start een nieuwe rit zodra je weer rijdt.
 - Afgeronde ritten wachten in de app tot de pagina ze overneemt in het logboek (`window.FietsNative`).
 - Laadt de telefoon op terwijl de fiets verbindt (houder op de fiets), dan opent de app vanzelf.
+- Motorlog per rit (`MotorLog`, laatste 30 ritten): alle ruwe waarden van de Fazua (dienst 0xFD6D, Cycling Power, Speed/Cadence, accu), GPS-snelheid zonder locatie en gebeurtenissen zoals verbinding en markeringen. De pagina ontcijfert ze: kilometerstand van de motor, trapvermogen, trapfrequentie, accuverbruik, en per rit een grafiek in het logboek. Met de vlag op het ritscherm markeer je een moment waarop de motor niet goed reageert.
 
 Bouwen en installeren (telefoon via USB):
 

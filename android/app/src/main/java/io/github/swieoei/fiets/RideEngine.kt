@@ -133,6 +133,8 @@ class RideEngine {
             RideRecord(started, started, lastMove, km, moving / 60_000.0, maxSpeed, main, modes)
         } else null
         active = false; paused = false; last = null; speed = 0.0
+        // meters weer op nul: elke rit begint schoon, ook op het scherm
+        dist = 0.0; moving = 0; maxSpeed = 0.0; byMode.clear()
         return rec
     }
 }
