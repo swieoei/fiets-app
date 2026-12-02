@@ -22,6 +22,7 @@ In `android/` staat de Android-app Scayo (Kotlin, geen extra bibliotheken) die d
 - Afgeronde ritten wachten in de app tot de pagina ze overneemt in het logboek (`window.FietsNative`).
 - Laadt de telefoon op terwijl de fiets verbindt (houder op de fiets), dan opent de app vanzelf.
 - Motorlog per rit (`MotorLog`, laatste 30 ritten): alle ruwe waarden van de Fazua (dienst 0xFD6D, Cycling Power, Speed/Cadence, accu), GPS-snelheid zonder locatie en gebeurtenissen zoals verbinding en markeringen. De pagina ontcijfert ze: kilometerstand van de motor, trapvermogen, trapfrequentie, accuverbruik, en per rit een grafiek in het logboek. Met de vlag op het ritscherm markeer je een moment waarop de motor niet goed reageert.
+- Analyse per markering: de pagina zoekt in de seconden ervoor naar een verklaring (boven 25 km/u, lage trapfrequentie, optrekken, licht trappen, stand, verbinding weg, haperende snelheidssensor, statuswijziging, accu) volgens de Fazua-handleiding. Kort na het tikken verschijnt de uitslag op het ritscherm; bij de rit staat per markering de volledige analyse en kun je inzoomen in de grafiek. Totaal telt de gevonden oorzaken.
 
 Bouwen en installeren (telefoon via USB):
 

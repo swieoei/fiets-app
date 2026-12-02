@@ -343,6 +343,24 @@
   .legend { margin-top: 8px; }
   .legend .lg-mark::before { background: var(--bad); border: 0; width: 3px; border-radius: 1px; }
   .legend .lg-gap::before { background: var(--muted); opacity: .35; border-radius: 2px; }
+  .mc-fn { font-size: 10px; font-weight: 700; fill: var(--bad); paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+  .mc-wrap { scroll-margin-top: 12px; }
+  .mc-zoom { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600; margin: 2px 0 4px; }
+  .mc-zoom[hidden] { display: none; }
+  /* analyse per markering */
+  .mk-title { font-size: 16px; margin: 16px 0 2px; }
+  .mk { border-top: 1px solid var(--line); padding: 10px 0 12px; }
+  .mk-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .mk-top .small { margin-left: auto; }
+  .mk-n { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; color: var(--bad); font-variant-numeric: tabular-nums; }
+  .mk-n svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .mk-t { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .mk-head { margin: 6px 0 4px; line-height: 1.4; }
+  .mk-facts { margin: 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .list .mk-more { list-style: disc; margin: 8px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.4; }
+  .list .mk-more li { display: list-item; padding: 0; border: 0; }
+  .list .mk-more li + li { margin-top: 4px; }
+  .pill.muted { background: var(--line); color: var(--text); }
 </style>
 </head>
 <body class="rit">
@@ -623,7 +641,7 @@
   const nf = (n, d = 1) => n.toLocaleString('nl-NL', { minimumFractionDigits: d, maximumFractionDigits: d });
   const dateStr = (t) => new Date(t).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const toast = (msg) => { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); };
+  const toast = (msg, ms = 2200) => { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms); };
 
   /* ---------- Tabs ---------- */
   const titles = { rit: 'Rit', log: 'Logboek', stats: 'Totaal', accu: 'Accu' };
@@ -678,8 +696,17 @@
       stat(kmSum >= 1 ? nf(whSum / kmSum, 1) : '-', 'Wh per km uit de accu'),
       stat(topW ? `${topW} W` : '-', 'hoogste trapvermogen'),
     ].join('');
+    // oorzaken bij markeringen; ritten van voor deze versie krijgen hun analyse alsnog
+    let fixed = false;
+    if (hasMotorLog) for (const r of MR) if (r.motor.marks && !r.motor.why) {
+      try { const t = NATIVE.motorLog(String(r.at)); r.motor.why = t ? analyseLog(parseMotorLog(t)).map((a) => a.k) : []; fixed = true; } catch {}
+    }
+    if (fixed) save();
+    const cnt = {};
+    for (const r of MR) for (const k of r.motor.why || []) cnt[k] = (cnt[k] || 0) + 1;
+    const why = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${WHY_LABEL[k] || k} (${n} keer)`);
     $('motor-hint').textContent = MR.length
-      ? `Over ${MR.length} ${MR.length === 1 ? 'rit' : 'ritten'} met motorlog${marks ? `, ${marks} keer gemarkeerd` : ''}. Tik in het logboek op een rit voor de grafiek.`
+      ? `Over ${MR.length} ${MR.length === 1 ? 'rit' : 'ritten'} met motorlog${marks ? `, ${marks} keer gemarkeerd` : ''}.${why.length ? ` Gevonden bij je markeringen: ${why.join(', ')}.` : ''} Tik in het logboek op een rit voor de grafiek${marks ? ' en de analyse' : ''}.`
       : 'Verschijnt na je eerste rit met motorlog.';
     const now = new Date(), y = new Date(now.getFullYear(), 0, 1).getTime(), m = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     $('per-stats').innerHTML = [
@@ -1065,16 +1092,18 @@
   const hasMotorLog = !!(NATIVE && typeof NATIVE.motorLog === 'function');
 
   /** Motorlog (regels "ms,kanaal,waarde") omzetten naar meetreeksen. */
+  const STATUS_CH = ['fd6d-04', 'fd6d-0b', 'fd6d-0c', 'fd6d-0d']; // vermoedelijk status- of foutcodes, betekenis nog onbekend
   function parseMotorLog(text) {
-    const L = { gps: [], cp: [], mode: [], bat: [], odo: [], marks: [], gaps: [], end: 0 };
-    let cad = 0, lastCad = -1e9, prev = null, prevAt = -1e9, discAt = null;
+    const L = { gps: [], cp: [], wheel: [], mode: [], bat: [], odo: [], marks: [], gaps: [], pauses: [], status: [], end: 0 };
+    let cad = 0, lastCad = -1e9, prev = null, prevAt = -1e9, discAt = null, pauseAt = null;
+    let rps = null, lastRev = -1e9, pw = null, pwAt = -1e9;
     for (const line of text.split('\n')) {
       const a = line.indexOf(','), b = line.indexOf(',', a + 1);
       if (a < 1 || b < 0) continue;
       const ms = Number(line.slice(0, a)), ch = line.slice(a + 1, b), v = line.slice(b + 1);
       if (!Number.isFinite(ms) || ch === '#') continue;
       if (ms > L.end) L.end = ms;
-      if (ch === 'gps') { const sp = v.split(';')[0]; if (sp !== '') L.gps.push([ms, Number(sp) * 3.6]); }
+      if (ch === 'gps') { const [sp, acc] = v.split(';'); if (sp !== '') L.gps.push([ms, Number(sp) * 3.6, Number(acc) || 0]); }
       else if (ch === 'cp') {
         const r = MOTOR.cp(v); if (!r) continue;
         if (r.revs != null) {
@@ -1088,15 +1117,53 @@
         if (ms - lastCad > 3000) cad = 0;
         L.cp.push([ms, Math.max(0, r.w), cad]);
       }
+      else if (ch === 'csc') {
+        // snelheidssensor aan het achterwiel: omwentelingen (uint32) en tijd van de laatste (1/1024 s)
+        const bb = hexBytes(v);
+        if (!(bb[0] & 1) || bb.length < 7) continue;
+        const revs = u32(bb, 1), wt = u16(bb, 5);
+        if (!pw || ms - pwAt >= 10000) { rps = null; lastRev = ms; }
+        else {
+          const dr = revs - pw.revs, dt = (wt - pw.t) & 0xffff;
+          if (dr > 0 && dr < 50 && dt > 0) { rps = (dr * 1024) / dt; lastRev = ms; }
+          else if (dr !== 0) { rps = null; lastRev = ms; }
+        }
+        if (ms - lastRev > 3000) rps = 0;
+        pw = { revs, t: wt }; pwAt = ms;
+        L.wheel.push([ms, rps, revs]);
+      }
       else if (ch === 'fd6d-07') L.mode.push([ms, parseInt(v.slice(0, 2), 16)]);
       else if (ch === 'bat') { const p = parseInt(v.slice(0, 2), 16); if (p >= 0 && p <= 100) L.bat.push([ms, p]); }
       else if (ch === 'fd6d-05') { const k = MOTOR.odoKm(v); if (k != null) L.odo.push([ms, k]); }
       else if (ch === 'mark') L.marks.push(ms);
       else if (ch === 'disc') { if (discAt == null) discAt = ms; }
       else if (ch === 'conn' && discAt != null) { L.gaps.push([discAt, ms]); discAt = null; }
+      else if (ch === 'pause') { if (pauseAt == null) pauseAt = ms; }
+      else if (ch === 'resume' && pauseAt != null) { L.pauses.push([pauseAt, ms]); pauseAt = null; }
+      else if (STATUS_CH.includes(ch)) L.status.push([ms, ch, v]);
     }
     if (discAt != null) L.gaps.push([discAt, L.end]);
+    if (pauseAt != null) L.pauses.push([pauseAt, L.end]);
+    L.gps.sort((p, q) => p[0] - q[0]); // GPS-tijd kan iets afwijken van de klok van de telefoon
+    wheelSpeed(L);
     return L;
+  }
+  /** Wielsnelheid in km/u. De omtrek volgt uit de kilometerteller van de motor (zo rekent de motor zelf) of uit GPS;
+      past die niet bij een fietswiel (1,7 tot 2,5 m), dan doet de wielsensor niet mee. */
+  function wheelSpeed(L) {
+    const w = L.wheel;
+    L.wheelOk = false; L.wheel = [];
+    if (w.length < 10) return;
+    const revs = w[w.length - 1][2] - w[0][2], odo = L.odo.length > 1 ? (L.odo[L.odo.length - 1][1] - L.odo[0][1]) * 1000 : 0;
+    let dist = odo;
+    if (odo < 3000) {
+      dist = 0;
+      for (let i = 1; i < L.gps.length; i++) { const dt = (L.gps[i][0] - L.gps[i - 1][0]) / 1000; if (dt > 0 && dt <= 5) dist += (L.gps[i][1] / 3.6) * dt; }
+    }
+    const C = revs > 200 && dist >= 1000 ? dist / revs : 0;
+    if (C < 1.7 || C > 2.5) return;
+    L.wheelOk = true; L.wheelC = C;
+    L.wheel = w.filter((p) => p[1] != null).map(([ms, r]) => [ms, r * C * 3.6]);
   }
   /** Samenvatting voor het logboek: gemiddelden tijdens het trappen, accu en motorkilometers. */
   function motorSummary(L) {
@@ -1107,33 +1174,174 @@
       bat0: first(L.bat), bat1: last(L.bat), odo0: first(L.odo), odo1: last(L.odo), marks: L.marks.length };
   }
 
+  /* ---------- Analyse per markering ----------
+     Je tikt meestal vlak na het moment dat de motor niet goed reageerde, dus de analyse kijkt vooral naar de
+     15 seconden ervoor. De verklaringen volgen de Fazua-handleiding: ondersteuning tot 25 km/u (gemeten met de
+     sensor aan het achterwiel), het best bij 55-125 omw/min, meer hulp naarmate je harder trapt, en Ramp-Up in
+     de Fazua-app bepaalt hoe snel de motor bijspringt. */
+  const VERDICT = { ok: 'Verklaard', warn: 'Let op', bad: 'Mogelijke storing', none: 'Onduidelijk' };
+  const WHY_LABEL = {
+    off: 'motor stond uit', wheel: 'snelheidssensor', speed25: 'boven 25 km/u', gap: 'verbinding weg', lowCadence: 'langzaam trappen',
+    startup: 'optrekken', speedNear: 'vlak bij 25 km/u', notPedaling: 'niet getrapt', effortSpeed: 'zwaar trappen, weinig snelheid',
+    status: 'statusmelding van de fiets', lightPedal: 'licht getrapt', breeze: 'stand Breeze', highCadence: 'heel snel trappen',
+    lowBattery: 'accu bijna leeg', modeChange: 'net geschakeld', standstill: 'stilstand', noData: 'geen gegevens', none: 'geen duidelijke oorzaak',
+  };
+  const NONE_TIPS = 'Geen oorzaak gevonden? Volgens Fazua kan een ontregelde koppelsensor de ondersteuning onregelmatig maken; die stelt zichzelf bij na ongeveer een half uur gewoon fietsen. Onder 10 °C levert de accu ook minder vermogen. Blijft het terugkomen, laat de fiets dan nakijken.';
+  const within = (a, x, y) => a.filter((p) => p[0] >= x && p[0] <= y);
+  const mean = (a, k) => (a.length ? a.reduce((s, p) => s + p[k], 0) / a.length : null);
+  const pedals = (p) => p[1] >= 20 || (p[2] > 0 && p[1] > 0);
+  const modeIdxAt = (L, ms) => { let m = null; for (const [t, i] of L.mode) { if (t > ms) break; m = i; } return m; };
+  const nearest = (a, ms, tol) => { let best = null, d = tol; for (const p of a) { const e = Math.abs(p[0] - ms); if (e <= d) { best = p; d = e; } } return best; };
+  /** Gewone snelheid bij een trapvermogen in een stand, uit de rest van de rit (buiten de markeringen). */
+  function typicalSpeed(L, mi, w) {
+    if (!L._base) {
+      L._base = [[], [], [], []];
+      let gi = 0;
+      for (const [ms, pw] of L.cp) {
+        if (pw < 40 || L.marks.some((m) => ms > m - 30000 && ms < m + 10000)) continue;
+        while (gi + 1 < L.gps.length && L.gps[gi + 1][0] <= ms) gi++;
+        const g = L.gps[gi], i = modeIdxAt(L, ms);
+        if (g && Math.abs(g[0] - ms) <= 1500 && g[1] >= 5 && L._base[i]) L._base[i].push([pw, g[1]]);
+      }
+    }
+    const v = (L._base[mi] || []).filter((p) => Math.abs(p[0] - w) <= 25).map((p) => p[1]).sort((a, b) => a - b);
+    return v.length >= 40 ? v[v.length >> 1] : null;
+  }
+  /** Statuskanalen die tijdens de rit zelden veranderen; wat vaak verandert is eerder een meetwaarde. */
+  function quietStatus(L) {
+    if (!L._quiet) {
+      const seen = {}, n = {};
+      for (const [, ch, hex] of L.status) { if (ch in seen && seen[ch] !== hex) n[ch] = (n[ch] || 0) + 1; seen[ch] = hex; }
+      L._quiet = new Set(STATUS_CH.filter((ch) => (n[ch] || 0) <= 6));
+    }
+    return L._quiet;
+  }
+  function analyseMark(L, t) {
+    const f = [], add = (k, w, tone, text, short = '') => f.push({ k, w, tone, text, short });
+    const r0 = (n) => Math.round(n), r1 = (n) => nf(n, 1);
+    const mi = modeIdxAt(L, t), mode = mi == null ? null : MODES[mi];
+
+    // snelheidssensor aan het achterwiel tegenover GPS; klopt hij niet, dan rekenen we verder met GPS
+    let useWheel = L.wheelOk;
+    if (useWheel) {
+      let bad = 0, ex = null;
+      for (const [ms, ws] of within(L.wheel, t - 20000, t + 1000)) {
+        const g = nearest(L.gps, ms, 1500);
+        if (!g || (g[2] && g[2] > 20)) continue;
+        if ((g[1] >= 12 && ws < 2) || ws > g[1] * 1.6 + 5) { bad++; ex = ex || [ws, g[1]]; }
+      }
+      if (bad >= 3) {
+        useWheel = false;
+        add('wheel', 92, 'bad', `De snelheidssensor van de fiets gaf ${r0(ex[0])} km/u terwijl je volgens GPS ${r0(ex[1])} km/u reed. Zonder goed snelheidssignaal valt de ondersteuning weg. Kijk of de magneet en de sensor aan het achterwiel goed zitten.`, 'de snelheidssensor gaf een vreemde waarde');
+      }
+    }
+    // snelheid uit de wielsensor als die meet, anders uit GPS (alleen redelijk nauwkeurige punten)
+    const gpsOk = L.gps.filter((p) => !p[2] || p[2] <= 25);
+    const spIn = (x, y) => { if (useWheel) { const w = within(L.wheel, x, y); if (w.length >= 2) { w.wheel = true; return w; } } return within(gpsOk, x, y); };
+    const cpF = within(L.cp, t - 15000, t - 1000), ped = cpF.filter(pedals), cads = ped.filter((p) => p[2] > 0);
+    const wF = mean(ped, 1), cF = mean(cads, 2);
+    // hoogste snelheid zonder losse uitschieter: de op een na hoogste meting
+    const spF = spIn(t - 15000, t + 1000), top = spF.map((p) => p[1]).sort((a, b) => b - a), vMax = top.length ? top[Math.min(1, top.length - 1)] : null;
+    const byWheel = !!spF.wheel, sp6 = spIn(t - 6000, t), cp6 = within(L.cp, t - 6000, t - 500);
+    const v = mean(sp6, 1), w6 = mean(cp6, 1), c6 = mean(cp6.filter((p) => p[2] > 0), 2);
+    let bat = null;
+    for (const [ms, p] of L.bat) { if (ms > t) break; bat = p; }
+
+    // verbinding en stand
+    const gap = L.gaps.find(([a, b]) => a <= t + 5000 && b >= t - 30000);
+    if (gap) add('gap', 85, 'warn', `De verbinding met de fiets viel weg (van ${fmtMs(gap[0])} tot ${fmtMs(gap[1])} in de rit). Viel de motor tegelijk uit, dan lag het mogelijk aan de fiets zelf; een geel of rood knipperend lampje wijst op een storing.`, 'de verbinding met de fiets viel even weg');
+    else if (!within(L.cp, t - 25000, t + 2000).length) add('noData', 20, 'none', 'Van dit moment zijn geen motorgegevens: de fiets was niet verbonden.', 'geen motorgegevens van dit moment');
+    if (mode === 'Uit') add('off', 100, 'ok', 'De motor stond uit (stand Uit). Kies Breeze, River of Rocket voor ondersteuning.', 'de motor stond uit');
+    let prevI = null, chAt = null, fromI = null;
+    for (const [ms, i] of L.mode) { if (ms > t) break; if (prevI != null && i !== prevI) { chAt = ms; fromI = prevI; } prevI = i; }
+    if (chAt != null && t - chAt <= 10000 && mode && MODES[fromI]) {
+      const down = mi > 0 && mi < fromI;
+      add('modeChange', down ? 45 : 30, down ? 'ok' : 'none', `${Math.max(1, r0((t - chAt) / 1000))} s ervoor schakelde je van ${MODES[fromI]} naar ${mode}${down ? ', een lichtere stand' : ''}.`, `net geschakeld naar ${mode}`);
+    }
+
+    // snelheid: vanaf 25 km/u schakelt de motor af
+    if (vMax != null && vMax >= 24.5) add('speed25', 90, 'ok', `Je reed ${r1(vMax)} km/u${byWheel ? '' : ' (volgens GPS)'}. Vanaf 25 km/u schakelt de Fazua de ondersteuning uit; zakt je snelheid eronder, dan helpt hij weer.`, `je reed ${r0(vMax)} km/u, boven 25 km/u stopt de hulp`);
+    else if (vMax != null && vMax >= (byWheel ? 23.5 : 22.5)) add('speedNear', 65, 'ok', `Je reed ${r1(vMax)} km/u${byWheel ? '' : ' volgens GPS'}, vlak onder de 25 km/u waar de motor afschakelt.${byWheel ? '' : ' De fiets meet zijn snelheid aan het achterwiel, en dat kan iets anders uitkomen.'}`, `je reed ${r0(vMax)} km/u, vlak bij de 25 km/u-grens`);
+
+    // trappen: optrekken, weer gaan trappen, niet trappen, trapfrequentie en trapkracht
+    const pre = spIn(t - 15000, t - 3000), vMin = pre.length ? Math.min(...pre.map((p) => p[1])) : null;
+    let restart = false, run0 = null;
+    for (const p of cpF) {
+      if (!pedals(p)) { if (run0 == null) run0 = p[0]; }
+      else { if (run0 != null && p[0] - run0 >= 2000 && p[0] >= t - 12000) restart = true; run0 = null; }
+    }
+    if (vMin != null && vMin < 3 && v != null && v >= vMin + 4) add('startup', 70, 'ok', 'Je trok op vanuit stilstand. De motor bouwt zijn hulp dan op; hoe snel, stel je in met Ramp-Up in de Fazua-app. Wegrijden in een licht verzet helpt ook.', 'je trok op, de motor bouwt zijn hulp dan op');
+    else if (restart && v != null && v >= 8) add('startup', 68, 'ok', 'Je begon net weer te trappen na het uitrollen. De motor bouwt zijn hulp dan op; hoe snel, stel je in met Ramp-Up in de Fazua-app.', 'je begon weer te trappen, de motor bouwt zijn hulp dan op');
+    else if (cpF.length >= 6 && ped.length / cpF.length < 0.25 && v != null && v > 5) add('notPedaling', 60, 'ok', 'Je trapte (bijna) niet in de seconden ervoor. De motor helpt alleen terwijl je trapt.', 'je trapte niet, de motor helpt alleen als je trapt');
+    if (cads.length >= 4 && cF < 50) add('lowCadence', 75, 'ok', `Je trapte ${r0(cF)} omw/min. De Fazua helpt het best tussen 55 en 125 omw/min: schakel naar een lichter verzet.`, `langzaam getrapt (${r0(cF)} omw/min), schakel lichter`);
+    else if (cads.length >= 4 && cF > 125) add('highCadence', 50, 'ok', `Je trapte ${r0(cF)} omw/min, sneller dan de 125 omw/min waarbij de Fazua nog optimaal helpt. Schakel zwaarder.`, `heel snel getrapt (${r0(cF)} omw/min)`);
+    if ((mode === 'Breeze' || mode === 'River') && ped.length >= 4 && wF < 70) add('lightPedal', 55, 'ok', `Je trapte licht (gemiddeld ${r0(wF)} W). De motor helpt meer naarmate je harder trapt${mode === 'Breeze' ? ', en Breeze is de lichtste stand' : ''}.`, `licht getrapt (${r0(wF)} W), dan helpt de motor weinig`);
+    else if (mode === 'Breeze') add('breeze', 50, 'ok', 'Je reed in Breeze, de lichtste stand voor de grootste actieradius. River of Rocket geeft meer hulp.', 'stand Breeze, de lichtste hulp');
+
+    // trapkracht tegenover snelheid, vergeleken met de rest van de rit
+    const cp10 = within(L.cp, t - 10000, t - 1000).filter(pedals), sp10 = within(L.gps, t - 10000, t), s0 = within(L.gps, t - 12000, t - 8000);
+    if (mi != null && cp10.length >= 4 && sp10.length >= 4 && s0.length) {
+      const w10 = mean(cp10, 1), v10 = mean(sp10, 1);
+      const typ = w10 >= 100 && v10 >= 6 && v10 < 22 && mean(s0, 1) >= 8 ? typicalSpeed(L, mi, w10) : null;
+      if (typ && typ >= v10 * 1.3 && typ - v10 >= 4) add('effortSpeed', 60, 'warn', `Je trapte ${r0(w10)} W en reed ${r0(v10)} km/u. Met hetzelfde vermogen reed je deze rit in ${mode} meestal ${r0(typ)} km/u. Dat past bij een helling of tegenwind, maar kan ook betekenen dat de motor minder hielp.`, `stevig getrapt maar traag (${r0(v10)} km/u)`);
+      else if (typ && Math.abs(typ - v10) <= typ * 0.15) add('normalEffort', 0, 'none', `Bij dit trapvermogen reed je even hard als in de rest van de rit (rond ${r0(v10)} km/u).`);
+    }
+
+    // statusmeldingen van de fiets (betekenis nog onbekend)
+    const quiet = quietStatus(L), seen = {}, changes = [];
+    for (const [ms, ch, hex] of L.status) {
+      if (ch in seen && seen[ch] !== hex && quiet.has(ch) && ms >= t - 30000 && ms <= t + 5000) changes.push(`${ch} van ${seen[ch]} naar ${hex}`);
+      seen[ch] = hex;
+    }
+    if (changes.length) add('status', 58, 'warn', `De fiets gaf rond dit moment een statuswijziging door (${changes.slice(0, 2).join('; ')}). De betekenis is nog niet bekend; komt hij vaker terug bij een markering, dan is dat een spoor.`, 'de fiets gaf een statuswijziging door');
+
+    if (bat != null && bat <= 10) add('lowBattery', 45, 'warn', `De accu was bijna leeg (${bat}%). Is hij leeg, dan stopt de ondersteuning.`, `accu bijna leeg (${bat}%)`);
+    const sp15 = spIn(t - 15000, t);
+    if (sp15.length >= 5 && Math.max(...sp15.map((p) => p[1])) < 3 && !ped.length) add('standstill', 40, 'none', 'Je stond stil in de 15 seconden ervoor. Tik het liefst meteen als het gebeurt, dan klopt het moment.', 'je stond stil');
+    if (!byWheel) {
+      const acc = within(L.gps, t - 15000, t).map((p) => p[2]).filter(Boolean), am = acc.length ? acc.reduce((s, x) => s + x, 0) / acc.length : 0;
+      if (am > 20) add('gpsPoor', 0, 'none', `De GPS was onnauwkeurig (gemiddeld ±${r0(am)} m), dus de snelheid is een schatting.`);
+    }
+    if (L.pauses.some(([a, b]) => t >= a && t <= b)) add('paused', 0, 'none', 'De rit stond op pauze.');
+
+    f.sort((a, b) => b.w - a.w);
+    const head = f[0] && f[0].w > 0 ? f[0] : { k: 'none', tone: 'none', text: 'Geen duidelijke oorzaak gevonden: snelheid, stand en trappen zagen er gewoon uit.', short: 'geen duidelijke oorzaak gevonden' };
+    const more = f.filter((x) => x !== head && (x.w > 0 || x.k !== 'normalEffort' || head.k === 'none')).slice(0, 4).map((x) => x.text);
+    const facts = [mode && `stand ${mode}`, v != null && `${r1(v)} km/u`, w6 != null && `${r0(w6)} W`, c6 && `${r0(c6)} omw/min`, bat != null && `accu ${bat}%`].filter(Boolean).join(' · ');
+    return { t, k: head.k, tone: head.tone, label: VERDICT[head.tone], head: head.text, short: head.short, facts, more };
+  }
+  const analyseLog = (L) => L._an || (L._an = L.marks.map((t) => analyseMark(L, t)));
+
   /* Grafiek per rit: drie kleine grafieken onder elkaar met dezelfde tijdas (snelheid, trapvermogen, trapfrequentie),
      daaronder de stand. Markeringen als rode lijn met vlag, geen verbinding als grijs vlak. Tik of veeg voor waarden. */
   const MODE_FILL = { Uit: 'light-dark(#d4d8d7, #f5f5f5)', Breeze: 'light-dark(#16a34a, #22c55e)', River: 'light-dark(#2563eb, #3b82f6)', Rocket: 'light-dark(#c026d3, #d946ef)' };
   const CHART_INK = 'light-dark(#0f766e, #2dd4bf)';
   const niceTop = (v, min) => [10, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000].find((n) => n >= Math.max(v, min)) || Math.ceil(v / 500) * 500;
   const fmtMs = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-  function drawMotorChart(box, read, legend, L) {
+  function drawMotorChart(box, read, legend, L, view) {
     const W = Math.max(260, box.clientWidth || 320), PL = 30, PR = 6, pw = W - PL - PR;
-    const end = Math.max(L.end, 60000), bin = Math.max(1000, Math.ceil(end / pw)), nb = Math.floor(end / bin) + 1;
+    const from = view ? view.from : 0, to = view ? view.to : Math.max(L.end, 60000), span = to - from;
+    const bin = Math.max(view ? 500 : 1000, Math.ceil(span / pw)), nb = Math.floor(span / bin) + 1;
+    const mid = (i) => from + i * bin + bin / 2;
     const avg = (pts, k) => {
       const s = new Float64Array(nb), c = new Uint32Array(nb);
-      for (const p of pts) { const i = Math.min(nb - 1, Math.floor(p[0] / bin)); s[i] += p[k]; c[i]++; }
+      for (const p of pts) { if (p[0] < from || p[0] > to) continue; const i = Math.min(nb - 1, Math.floor((p[0] - from) / bin)); s[i] += p[k]; c[i]++; }
       return Array.from(s, (v, i) => (c[i] ? v / c[i] : null));
     };
     const hold = (a, ms) => { const g = Math.ceil(ms / bin); let li = -1e9, lv = null; return a.map((v, i) => { if (v != null) { li = i; lv = v; return v; } return i - li <= g ? lv : null; }); };
-    const offline = (i) => L.gaps.some(([a, b]) => i * bin + bin / 2 >= a && i * bin + bin / 2 < b);
+    const offline = (i) => L.gaps.some(([a, b]) => mid(i) >= a && mid(i) < b);
     const series = [
       { t: 'Snelheid', u: 'km/u', d: hold(avg(L.gps, 1), 10000), min: 30, dec: 1 },
       { t: 'Trapvermogen', u: 'W', d: hold(avg(L.cp, 1), 5000).map((v, i) => (offline(i) ? null : v)), min: 200, dec: 0, area: true },
       { t: 'Trapfrequentie', u: 'omw/min', d: hold(avg(L.cp, 2), 5000).map((v, i) => (offline(i) ? null : v)), min: 100, dec: 0 },
     ];
-    const TH = 16, PH = 54, SP = 10, BAND = 18, by = series.length * (TH + PH + SP), H = by + BAND + 18;
-    const x = (ms) => PL + (Math.min(Math.max(ms, 0), end) / end) * pw, bx = (i) => x(i * bin + bin / 2);
+    const marks = L.marks.map((ms, j) => [ms, j]).filter(([ms]) => ms >= from && ms <= to);
+    const ML = marks.length ? 14 : 0, TH = 16, PH = 54, SP = 10, BAND = 18, by = ML + series.length * (TH + PH + SP), H = by + BAND + 18;
+    const x = (ms) => PL + ((Math.min(Math.max(ms, from), to) - from) / span) * pw, bx = (i) => x(mid(i));
     let svg = '', txt = '';
-    for (const [a, b] of L.gaps) svg += `<rect x="${x(a).toFixed(1)}" y="0" width="${Math.max(2, x(b) - x(a)).toFixed(1)}" height="${by - SP}" class="mc-gap"/>`;
+    for (const [a, b] of L.gaps) if (b > from && a < to) svg += `<rect x="${x(a).toFixed(1)}" y="${ML}" width="${Math.max(2, x(b) - x(a)).toFixed(1)}" height="${by - SP - ML}" class="mc-gap"/>`;
     series.forEach((s, k) => {
-      const t0 = k * (TH + PH + SP), vals = s.d.filter((v) => v != null), mx = vals.length ? Math.max(...vals) : 0;
+      const t0 = ML + k * (TH + PH + SP), vals = s.d.filter((v) => v != null), mx = vals.length ? Math.max(...vals) : 0;
       s.y0 = t0 + TH; s.top = niceTop(mx, s.min);
       txt += `<text x="${PL}" y="${t0 + 11}" class="mc-t">${s.t} · ${s.u}</text>`;
       if (vals.length) txt += `<text x="${W - PR}" y="${t0 + 11}" class="mc-t" text-anchor="end">max ${nf(mx, s.dec)}</text>`;
@@ -1155,38 +1363,60 @@
     for (const [ms, idx] of L.mode) if (!segs.length || segs[segs.length - 1][1] !== idx) segs.push([ms, idx]);
     const used = new Set();
     segs.forEach(([ms, idx], i) => {
-      const m = MODES[idx] || 'onbekend', x0 = x(ms), w = x(i + 1 < segs.length ? segs[i + 1][0] : end) - x0 - 2;
+      const s0 = Math.max(ms, from), s1 = Math.min(i + 1 < segs.length ? segs[i + 1][0] : to, to);
+      if (s1 <= s0) return;
+      const m = MODES[idx] || 'onbekend', x0 = x(s0), w = x(s1) - x0 - 2;
       if (w <= 0) return;
       used.add(m);
       svg += `<rect x="${x0.toFixed(1)}" y="${by}" width="${w.toFixed(1)}" height="${BAND}" rx="3" style="fill:${MODE_FILL[m] || 'var(--line)'}"/>`;
       if (w >= 50) svg += `<text x="${(x0 + 6).toFixed(1)}" y="${by + 13}" class="mc-m${m === 'Uit' ? ' ink' : ''}">${m}</text>`;
     });
-    const mins = end / 60000, step = [1, 2, 5, 10, 15, 20, 30, 60, 120].find((st) => mins / st <= 6) || 240;
-    for (let t = 0; t <= mins + 1e-9; t += step) svg += `<text x="${x(t * 60000).toFixed(1)}" y="${H - 3}" class="mc-a" text-anchor="${t === 0 ? 'start' : 'middle'}">${t === 0 ? '0 min' : t}</text>`;
-    for (const ms of L.marks) { const mx = x(ms).toFixed(1); svg += `<line x1="${mx}" x2="${mx}" y1="1" y2="${by - SP}" class="mc-mark"/><path d="M${mx},1v9l7,-3z" class="mc-flag"/>`; }
+    if (view) {
+      // ingezoomd: tijdas in seconden rond de markering
+      for (let s = Math.ceil((from - view.mark) / 10000) * 10; view.mark + s * 1000 <= to; s += 10) {
+        const tx = x(view.mark + s * 1000), anchor = tx - PL < 14 ? 'start' : W - PR - tx < 14 ? 'end' : 'middle';
+        svg += `<text x="${tx.toFixed(1)}" y="${H - 3}" class="mc-a" text-anchor="${anchor}">${s === 0 ? '0' : `${s > 0 ? '+' : ''}${s} s`}</text>`;
+      }
+    } else {
+      const mins = span / 60000, step = [1, 2, 5, 10, 15, 20, 30, 60, 120].find((st) => mins / st <= 6) || 240;
+      for (let t = 0; t <= mins + 1e-9; t += step) svg += `<text x="${x(t * 60000).toFixed(1)}" y="${H - 3}" class="mc-a" text-anchor="${t === 0 ? 'start' : 'middle'}">${t === 0 ? '0 min' : t}</text>`;
+    }
+    // markeringen: vlag met nummer in een eigen strook boven de grafiek; een nummer dat tegen het vorige aan zou
+    // staan valt weg (de lijst onder de grafiek en het inzoomen tonen het wel)
+    let free = 0;
+    for (const [ms, j] of marks) {
+      const mx = x(ms), m = mx.toFixed(1), right = mx + 24 <= W;
+      svg += `<line x1="${m}" x2="${m}" y1="1" y2="${by - SP}" class="mc-mark"/><path d="M${m},1h8l-2.5,3.5l2.5,3.5h-8z" class="mc-flag"/>`;
+      const nx = right ? mx + 10 : mx - 2, w = String(j + 1).length * 6.5;
+      if ((right ? nx : nx - w) >= free) { svg += `<text x="${nx.toFixed(1)}" y="9" class="mc-fn" text-anchor="${right ? 'start' : 'end'}">${j + 1}</text>`; free = (right ? nx + w : nx) + 3; }
+    }
     svg += txt;
-    svg += `<line id="mc-x" x1="0" x2="0" y1="0" y2="${by + BAND}" class="mc-cross" visibility="hidden"/>`;
+    svg += `<line id="mc-x" x1="0" x2="0" y1="${ML}" y2="${by + BAND}" class="mc-cross" visibility="hidden"/>`;
     svg += series.map((s, k) => `<circle id="mc-d${k}" r="4" class="mc-dot" style="fill:${CHART_INK}" visibility="hidden"/>`).join('');
     const sum = motorSummary(L), maxSp = Math.max(0, ...series[0].d.filter((v) => v != null));
-    const label = `Motorgrafiek van de rit: snelheid tot ${nf(maxSp, 0)} km/u` + (sum.w != null ? `, gemiddeld trapvermogen ${sum.w} W, trapfrequentie ${sum.rpm} omw/min` : '') + (L.marks.length ? `, ${L.marks.length} gemarkeerd` : '');
+    const label = view
+      ? `Motorgrafiek rond markering ${L.marks.indexOf(view.mark) + 1}, van ${Math.round((view.mark - from) / 1000)} seconden ervoor tot ${Math.round((to - view.mark) / 1000)} seconden erna: snelheid tot ${nf(maxSp, 0)} km/u`
+      : `Motorgrafiek van de rit: snelheid tot ${nf(maxSp, 0)} km/u` + (sum.w != null ? `, gemiddeld trapvermogen ${sum.w} W, trapfrequentie ${sum.rpm} omw/min` : '') + (L.marks.length ? `, ${L.marks.length} gemarkeerd` : '');
     box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${svg}</svg>`;
     legend.innerHTML = [...used].map((m) => `<span style="--c:${MODE_FILL[m] || 'var(--line)'}">${m}</span>`).join('')
-      + (L.marks.length ? '<span class="lg-mark">markering</span>' : '') + (L.gaps.length ? '<span class="lg-gap">geen verbinding</span>' : '');
-    const hint = 'Tik of veeg over de grafiek voor de waarden';
+      + (L.marks.length ? '<span class="lg-mark">markering</span>' : '') + (L.gaps.some(([a, b]) => b > from && a < to) ? '<span class="lg-gap">geen verbinding</span>' : '');
+    const hint = view ? 'Tik of veeg voor de waarden' : 'Tik of veeg over de grafiek voor de waarden';
     read.textContent = hint;
     const el = box.firstChild, cross = el.querySelector('#mc-x');
     const modeAt = (ms) => { let m = null; for (const [t, idx] of segs) { if (t > ms) break; m = MODES[idx]; } return m; };
     const show = (e) => {
       const r = el.getBoundingClientRect(), k = W / r.width, px = (e.clientX - r.left) * k;
-      const ms = Math.max(0, Math.min(end, ((px - PL) / pw) * end)), i = Math.min(nb - 1, Math.floor(ms / bin)), cx = bx(i).toFixed(1);
+      const ms = Math.max(from, Math.min(to, from + ((px - PL) / pw) * span)), i = Math.min(nb - 1, Math.floor((ms - from) / bin)), cx = bx(i).toFixed(1);
       cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
       series.forEach((s, j) => {
         const dot = el.querySelector('#mc-d' + j), v = s.d[i];
         if (v == null) { dot.setAttribute('visibility', 'hidden'); return; }
         dot.setAttribute('cx', cx); dot.setAttribute('cy', (s.y0 + PH - (Math.min(v, s.top) / s.top) * PH).toFixed(1)); dot.setAttribute('visibility', 'visible');
       });
-      const near = L.marks.some((t) => Math.abs(t - ms) <= Math.max(2 * bin, 5000));
-      read.textContent = [fmtMs(ms), ...series.map((s) => (s.d[i] == null ? null : `${nf(s.d[i], s.dec)} ${s.u}`)), modeAt(ms), near ? '⚑ gemarkeerd' : null].filter(Boolean).join(' · ');
+      const near = L.marks.some((t) => Math.abs(t - ms) <= Math.max(2 * bin, view ? 1000 : 5000));
+      const rel = view ? Math.round((ms - view.mark) / 1000) : 0;
+      const when = view ? (rel < 0 ? `${-rel} s ervoor` : rel > 0 ? `${rel} s erna` : 'markering') : fmtMs(ms);
+      read.textContent = [when, ...series.map((s) => (s.d[i] == null ? null : `${nf(s.d[i], s.dec)} ${s.u}`)), modeAt(ms), near ? '⚑ gemarkeerd' : null].filter(Boolean).join(' · ');
     };
     el.addEventListener('pointerdown', show);
     el.addEventListener('pointermove', show);
@@ -1202,12 +1432,25 @@
     toast(NATIVE.saveFile(name, t) ? `Bewaard in Downloads: ${name}` : 'Bewaren lukte niet');
   }
 
-  /* Markeren: tik als de motor niet goed reageert; het moment komt in de motorlog en in de grafiek. */
+  /* Markeren: tik als de motor niet goed reageert. Het moment komt in de motorlog; een paar seconden later
+     staat het in het bestand en zegt de app kort wat de gegevens laten zien. De volledige analyse staat bij de rit. */
+  let markCheck = 0;
   function markMoment(btn) {
     if (!canMark || !ride.active) return;
+    const at = Date.now(), started = ride.started;
     NATIVE.mark();
     btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash');
-    toast('Gemarkeerd: je ziet dit moment terug in de grafiek van de rit');
+    toast(hasMotorLog && started ? 'Gemarkeerd: zo meteen zie je wat er gebeurde' : 'Gemarkeerd: je ziet dit moment terug in de grafiek van de rit', 3000);
+    if (hasMotorLog && started) { clearTimeout(markCheck); markCheck = setTimeout(() => markVerdict(at, started, 0), 7000); }
+  }
+  function markVerdict(at, started, tries) {
+    if (document.hidden || !ride.active || ride.started !== started) return;
+    let L;
+    try { const t = NATIVE.motorLog(String(started)); if (!t) return; L = parseMotorLog(t); } catch { return; }
+    let i = -1;
+    L.marks.forEach((ms, j) => { if (Math.abs(started + ms - at) < 5000) i = j; });
+    if (i < 0) { if (tries < 2) markCheck = setTimeout(() => markVerdict(at, started, tries + 1), 5000); return; }
+    toast(`Markering ${i + 1}: ${analyseMark(L, L.marks[i]).short}`, 9000);
   }
   $('btn-mark').addEventListener('click', (e) => markMoment(e.currentTarget));
   $('lock-mark').addEventListener('click', (e) => markMoment(e.currentTarget));
@@ -1249,7 +1492,7 @@
     for (const r of list) {
       if (state.rides.some((x) => x.at === r.at)) continue; // al eerder overgenomen
       const rit = { id: r.id, at: r.at, end: r.end, km: r.km, mins: r.mins, max: r.max, mode: r.mode, modes: r.modes };
-      if (hasMotorLog) { try { const t = NATIVE.motorLog(String(r.at)); if (t) rit.motor = motorSummary(parseMotorLog(t)); } catch {} }
+      if (hasMotorLog) { try { const t = NATIVE.motorLog(String(r.at)); if (t) { const L = parseMotorLog(t); rit.motor = motorSummary(L); if (L.marks.length) rit.motor.why = analyseLog(L).map((a) => a.k); } } catch {} }
       state.rides.push(rit); state.odo += r.km; added.push(rit);
     }
     state.rides.sort((a, b) => b.at - a.at);
@@ -1297,13 +1540,39 @@
     $('odo-motor').hidden = !(mo && mo.odo != null);
     if (mo && mo.odo != null) $('odo-motor').innerHTML = `<span class="hint" style="margin:0">Volgens de motor: <b>${nf(mo.odo, 1)} km</b></span><button class="small" id="odo-take">Overnemen</button>`;
     const open = openRide != null && state.rides.find((r) => r.id === openRide), box = $('mchart');
+    openL = null;
     if (open && box) {
       const t = NATIVE.motorLog(String(open.at));
-      if (t) drawMotorChart(box, $('mc-read'), $('mc-legend'), parseMotorLog(t));
+      if (t) { openL = parseMotorLog(t); openL.at = open.at; drawOpen(null); renderMarks(open, openL); }
       else box.closest('.ride-detail').querySelector('.mc-wrap').innerHTML = '<p class="hint" style="margin:0 0 4px">De motorlog van deze rit is niet meer bewaard (Scayo bewaart de laatste 30 ritten).</p>';
     }
   }
-  let openRide = null;
+  let openRide = null, openL = null; // geopende rit en zijn motorlog
+  /** Grafiek van de geopende rit: de hele rit, of ingezoomd op markering i (30 s ervoor tot 10 s erna). */
+  function drawOpen(i) {
+    const box = $('mchart'), t = i == null || !openL ? null : openL.marks[i];
+    if (!box || !openL) return;
+    drawMotorChart(box, $('mc-read'), $('mc-legend'), openL, t == null ? null : { from: Math.max(0, t - 30000), to: t + 10000, mark: t });
+    $('mc-zoom').hidden = t == null;
+    if (t != null) $('mc-zoom-t').textContent = `Markering ${i + 1} om ${clockAt(openL.at + t)}`;
+  }
+  const clockAt = (ms) => { const d = new Date(ms); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const FLAG_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></svg>';
+  const PILL = { ok: 'ok', warn: 'warn', bad: 'bad', none: 'muted' };
+  /** Analyse van elke markering onder de grafiek; de oorzaken gaan ook naar het overzicht in Totaal. */
+  function renderMarks(r, L) {
+    const el = $('mc-marks'), an = analyseLog(L), why = an.map((a) => a.k);
+    if (r.motor && JSON.stringify(r.motor.why || []) !== JSON.stringify(why)) { r.motor.why = why; save(); }
+    if (!el) return;
+    if (!an.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<h3 class="mk-title">${an.length === 1 ? 'Markering' : `${an.length} markeringen`}</h3>` + an.map((a, i) => `
+      <div class="mk">
+        <div class="mk-top"><span class="mk-n">${FLAG_SVG}${i + 1}</span><span class="mk-t">${clockAt(r.at + a.t)}</span><span class="pill ${PILL[a.tone]}">${a.label}</span>
+          <button class="small" data-zoom="${i}" aria-label="Markering ${i + 1} bekijken in de grafiek">Bekijk</button></div>
+        <p class="mk-head">${esc(a.head)}</p>${a.facts ? `<p class="mk-facts">Vlak ervoor: ${esc(a.facts)}</p>` : ''}
+        ${a.more.length ? `<ul class="mk-more">${a.more.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+      </div>`).join('') + (an.some((a) => a.k === 'none') ? `<p class="hint">${NONE_TIPS}</p>` : '');
+  }
   function rideDetail(r) {
     const m = r.motor, cap = state.battery.cap, out = [];
     const stat = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
@@ -1322,7 +1591,7 @@
     const stats = out.length ? `<div class="stats" style="margin:0 0 10px">${out.join('')}</div>` : '';
     if (!m) return '<p class="hint" style="margin:0 0 4px">Geen motorgegevens bij deze rit. Scayo neemt ze op als je fiets verbonden is (vanaf versie 1.3).</p>';
     if (!hasMotorLog) return stats + '<p class="hint" style="margin:0 0 4px">De grafiek van deze rit zie je in Scayo.</p>';
-    return stats + `<div class="mc-wrap"><div class="mc-read" id="mc-read" aria-live="polite"></div><div class="mchart" id="mchart"></div><div class="legend" id="mc-legend"></div>
+    return stats + `<div class="mc-wrap"><div class="mc-zoom" id="mc-zoom" hidden><span id="mc-zoom-t"></span><button class="small" id="mc-unzoom">Hele rit</button></div><div class="mc-read" id="mc-read" aria-live="polite"></div><div class="mchart" id="mchart"></div><div class="legend" id="mc-legend"></div><div id="mc-marks"></div>
       <div class="row" style="margin-top:10px"><button class="small" data-savelog="${r.at}">Motorlog bewaren</button></div></div>`;
   }
   $('ride-list').addEventListener('keydown', (e) => {
@@ -1337,6 +1606,9 @@
   $('ride-list').addEventListener('click', (e) => {
     const sv = e.target.closest('[data-savelog]');
     if (sv) { saveMotorLog(Number(sv.dataset.savelog)); return; }
+    const zm = e.target.closest('[data-zoom]');
+    if (zm) { drawOpen(Number(zm.dataset.zoom)); $('mc-zoom').closest('.mc-wrap').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (e.target.closest('#mc-unzoom')) { drawOpen(null); return; }
     const op = !e.target.dataset.del && e.target.closest('[data-open]');
     if (op) { const oid = Number(op.dataset.open); openRide = openRide === oid ? null : oid; renderLog(); return; }
     const id = Number(e.target.dataset.del); if (!id) return;
