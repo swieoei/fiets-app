@@ -698,8 +698,9 @@
     ].join('');
     // oorzaken bij markeringen; ritten van voor deze versie krijgen hun analyse alsnog
     let fixed = false;
-    if (hasMotorLog) for (const r of MR) if (r.motor.marks && !r.motor.why) {
-      try { const t = NATIVE.motorLog(String(r.at)); r.motor.why = t ? analyseLog(parseMotorLog(t)).map((a) => a.k) : []; fixed = true; } catch {}
+    if (hasMotorLog) for (const r of MR) if (r.motor.marks && r.motor.whyV !== AN_V) {
+      try { const t = NATIVE.motorLog(String(r.at)); if (t) r.motor.why = analyseLog(parseMotorLog(t)).map((a) => a.k); } catch {}
+      r.motor.whyV = AN_V; fixed = true;
     }
     if (fixed) save();
     const cnt = {};
@@ -1072,8 +1073,10 @@
 
   /* ---------- Motor (Fazua): wat de aandrijving deelt ----------
      De Android-app geeft de ruwe Bluetooth-waarden door en logt ze per rit; hier staat wat ze betekenen.
+     fd6d-01: fietser (b0-1 snelheid in 0,1 km/u, b6-7 trapvermogen W, b8 trapkracht Nm, b9 cadans omw/min)
+     fd6d-02: motor (b0-1 vermogen W, b9 % van het maximum van de stand) · fd6d-07: stand · bat: accu in %
      fd6d-05: kilometerteller (bytes 0-3, meter) · fd6d-06: max. vermogen (W), koppel (Nm), accu (0,01 Wh)
-     cp: Cycling Power (trapvermogen en trapomwentelingen) · fd6d-07: stand · bat: accu in % */
+     cp: Cycling Power (trapvermogen en crankteller). Regels komen alleen als een waarde verandert. */
   const hexBytes = (h) => { const a = []; for (let i = 0; i + 1 < h.length; i += 2) a.push(parseInt(h.slice(i, i + 2), 16)); return a; };
   const u16 = (b, i) => b[i] | (b[i + 1] << 8);
   const u32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0;
@@ -1094,9 +1097,9 @@
   /** Motorlog (regels "ms,kanaal,waarde") omzetten naar meetreeksen. */
   const STATUS_CH = ['fd6d-04', 'fd6d-0b', 'fd6d-0c', 'fd6d-0d']; // vermoedelijk status- of foutcodes, betekenis nog onbekend
   function parseMotorLog(text) {
-    const L = { gps: [], cp: [], wheel: [], mode: [], bat: [], odo: [], marks: [], gaps: [], pauses: [], status: [], end: 0 };
+    const L = { gps: [], cp: [], wheel: [], mode: [], bat: [], odo: [], marks: [], gaps: [], pauses: [], status: [], rider: [], motor: [], crank: [], end: 0 };
     let cad = 0, lastCad = -1e9, prev = null, prevAt = -1e9, discAt = null, pauseAt = null;
-    let rps = null, lastRev = -1e9, pw = null, pwAt = -1e9;
+    let rps = null, lastRev = -1e9, pw = null, pwAt = -1e9, lastRevs = null;
     for (const line of text.split('\n')) {
       const a = line.indexOf(','), b = line.indexOf(',', a + 1);
       if (a < 1 || b < 0) continue;
@@ -1107,6 +1110,8 @@
       else if (ch === 'cp') {
         const r = MOTOR.cp(v); if (!r) continue;
         if (r.revs != null) {
+          if (lastRevs != null && r.revs !== lastRevs) L.crank.push(ms); // de crank draaide: teller liep door
+          lastRevs = r.revs;
           // trapfrequentie uit de omwentelingenteller (tijd in 1/1024 s); na een onderbreking opnieuw beginnen
           if (prev && ms - prevAt < 10000) {
             const dr = (r.revs - prev.revs) & 0xffff, dt = (r.t - prev.t) & 0xffff;
@@ -1132,6 +1137,8 @@
         pw = { revs, t: wt }; pwAt = ms;
         L.wheel.push([ms, rps, revs]);
       }
+      else if (ch === 'fd6d-01') { const bb = hexBytes(v); if (bb.length >= 10) L.rider.push([ms, u16(bb, 0) / 10, u16(bb, 6), bb[8], bb[9]]); }
+      else if (ch === 'fd6d-02') { const bb = hexBytes(v); if (bb.length >= 10) L.motor.push([ms, u16(bb, 0), bb[9]]); }
       else if (ch === 'fd6d-07') L.mode.push([ms, parseInt(v.slice(0, 2), 16)]);
       else if (ch === 'bat') { const p = parseInt(v.slice(0, 2), 16); if (p >= 0 && p <= 100) L.bat.push([ms, p]); }
       else if (ch === 'fd6d-05') { const k = MOTOR.odoKm(v); if (k != null) L.odo.push([ms, k]); }
@@ -1176,22 +1183,42 @@
 
   /* ---------- Analyse per markering ----------
      Je tikt meestal vlak na het moment dat de motor niet goed reageerde, dus de analyse kijkt vooral naar de
-     15 seconden ervoor. De verklaringen volgen de Fazua-handleiding: ondersteuning tot 25 km/u (gemeten met de
-     sensor aan het achterwiel), het best bij 55-125 omw/min, meer hulp naarmate je harder trapt, en Ramp-Up in
-     de Fazua-app bepaalt hoe snel de motor bijspringt. */
+     15 seconden ervoor. Eerst: kreeg de motor wel een trapsignaal (trapkracht en cadans uit de aandrijving, met de
+     crankteller als controle)? Daarna de verklaringen uit de Fazua-handleiding en eigen metingen: de hulp bouwt af
+     vanaf ongeveer 24 km/u en stopt rond 27 km/u (gemeten aan het achterwiel), het best bij 55-125 omw/min, meer
+     hulp naarmate je harder trapt, elke stand heeft een maximum, en Ramp-Up bepaalt hoe snel de motor bijspringt. */
   const VERDICT = { ok: 'Verklaard', warn: 'Let op', bad: 'Mogelijke storing', none: 'Onduidelijk' };
+  const AN_V = 2; // versie van de analyse; opgeslagen oorzaken van een oudere versie worden opnieuw berekend
   const WHY_LABEL = {
+    noSignal: 'geen trapsignaal', flakySignal: 'trapsignaal hapert', motorMax: 'motor op maximum van de stand', slowNoPedal: 'langzaam zonder trapsignaal',
+    speedCut: 'rond 27 km/u (hulp stopt)', taper: 'boven 24 km/u (hulp bouwt af)',
     off: 'motor stond uit', wheel: 'snelheidssensor', speed25: 'boven 25 km/u', gap: 'verbinding weg', lowCadence: 'langzaam trappen',
     startup: 'optrekken', speedNear: 'vlak bij 25 km/u', notPedaling: 'niet getrapt', effortSpeed: 'zwaar trappen, weinig snelheid',
     status: 'statusmelding van de fiets', lightPedal: 'licht getrapt', breeze: 'stand Breeze', highCadence: 'heel snel trappen',
     lowBattery: 'accu bijna leeg', modeChange: 'net geschakeld', standstill: 'stilstand', noData: 'geen gegevens', none: 'geen duidelijke oorzaak',
   };
-  const NONE_TIPS = 'Geen oorzaak gevonden? Volgens Fazua kan een ontregelde koppelsensor de ondersteuning onregelmatig maken; die stelt zichzelf bij na ongeveer een half uur gewoon fietsen. Onder 10 °C levert de accu ook minder vermogen. Blijft het terugkomen, laat de fiets dan nakijken.';
+  const NONE_TIPS = 'Geen oorzaak gevonden? Volgens Fazua kan een ontregelde koppelsensor de ondersteuning onregelmatig maken; met recente firmware kalibreert die zich bij elke start. Onder 10 °C levert de accu ook minder vermogen. Blijft het terugkomen, laat de fiets dan nakijken.';
   const within = (a, x, y) => a.filter((p) => p[0] >= x && p[0] <= y);
   const mean = (a, k) => (a.length ? a.reduce((s, p) => s + p[k], 0) / a.length : null);
   const pedals = (p) => p[1] >= 20 || (p[2] > 0 && p[1] > 0);
   const modeIdxAt = (L, ms) => { let m = null; for (const [t, i] of L.mode) { if (t > ms) break; m = i; } return m; };
   const nearest = (a, ms, tol) => { let best = null, d = tol; for (const p of a) { const e = Math.abs(p[0] - ms); if (e <= d) { best = p; d = e; } } return best; };
+  const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+  /** Eerste plek in een gesorteerde lijst tijden met een tijd >= ms. */
+  const lb = (a, ms) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < ms) lo = m + 1; else hi = m; } return lo; };
+  /** Logregels komen alleen als een waarde verandert: op elk moment geldt de laatste waarde ervoor, zolang de
+      verbinding er was. Geeft punten [ms, ...waarden] op vaste stappen tussen x en y. */
+  function sampled(L, a, x, y, step) {
+    let lo = 0, hi = a.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (a[m][0] <= x) lo = m + 1; else hi = m; }
+    const out = []; let i = lo, last = lo > 0 ? a[lo - 1] : null;
+    const start = a.length && a[0][0] > x ? x + Math.ceil((a[0][0] - x) / step) * step : x; // niet lopen waar nog niets is
+    for (let ms = start; ms <= y && ms <= L.end; ms += step) {
+      while (i < a.length && a[i][0] <= ms) last = a[i++];
+      if (last && !L.gaps.some(([g0, g1]) => ms >= g0 && ms < g1)) out.push([ms, ...last.slice(1)]);
+    }
+    return out;
+  }
   /** Gewone snelheid bij een trapvermogen in een stand, uit de rest van de rit (buiten de markeringen). */
   function typicalSpeed(L, mi, w) {
     if (!L._base) {
@@ -1220,37 +1247,44 @@
     const f = [], add = (k, w, tone, text, short = '') => f.push({ k, w, tone, text, short });
     const r0 = (n) => Math.round(n), r1 = (n) => nf(n, 1);
     const mi = modeIdxAt(L, t), mode = mi == null ? null : MODES[mi];
+    const hasRider = L.rider.length > 20;
+    const rid = (x, y, step = 250) => (hasRider ? sampled(L, L.rider, x, y, step) : []);
+    const mot = (x, y) => (L.motor.length ? sampled(L, L.motor, x, y, 250) : []);
+    const turning = (ms) => lb(L.crank, ms + 1601) - lb(L.crank, ms - 1600) >= 2;
 
-    // snelheidssensor aan het achterwiel tegenover GPS; klopt hij niet, dan rekenen we verder met GPS
-    let useWheel = L.wheelOk;
-    if (useWheel) {
-      let bad = 0, ex = null;
-      for (const [ms, ws] of within(L.wheel, t - 20000, t + 1000)) {
-        const g = nearest(L.gps, ms, 1500);
-        if (!g || (g[2] && g[2] > 20)) continue;
-        if ((g[1] >= 12 && ws < 2) || ws > g[1] * 1.6 + 5) { bad++; ex = ex || [ws, g[1]]; }
-      }
-      if (bad >= 3) {
-        useWheel = false;
-        add('wheel', 92, 'bad', `De snelheidssensor van de fiets gaf ${r0(ex[0])} km/u terwijl je volgens GPS ${r0(ex[1])} km/u reed. Zonder goed snelheidssignaal valt de ondersteuning weg. Kijk of de magneet en de sensor aan het achterwiel goed zitten.`, 'de snelheidssensor gaf een vreemde waarde');
-      }
+    // snelheid van de fiets tegenover GPS. Alleen 'het wiel meet niets terwijl je rijdt' telt, en pas als de GPS al
+    // een minuut meet en nauwkeurig is: vlak na de start loopt de GPS-snelheid vaak achter.
+    let useWheel = hasRider || L.wheelOk;
+    const wheelPts = hasRider ? rid(t - 20000, t + 1000, 500) : L.wheelOk ? within(L.wheel, t - 20000, t + 1000) : [];
+    const gps0 = L.gps.length ? L.gps[0][0] : 0;
+    let bad = 0, bad0 = null, bad1 = null, ex = null;
+    for (const p of wheelPts) {
+      const g = nearest(L.gps, p[0], 1500);
+      if (!g || p[0] - gps0 < 60000 || !g[2] || g[2] > 10) continue;
+      if (g[1] >= 12 && p[1] < 2) { bad++; bad0 = bad0 ?? p[0]; bad1 = p[0]; ex = ex || [p[1], g[1]]; }
     }
-    // snelheid uit de wielsensor als die meet, anders uit GPS (alleen redelijk nauwkeurige punten)
+    if (bad >= 5 && bad1 - bad0 >= 4000) {
+      useWheel = false;
+      add('wheel', 92, 'bad', `De fiets mat ${r0(ex[0])} km/u terwijl je volgens GPS ${r0(ex[1])} km/u reed. Zonder snelheidssignaal valt de ondersteuning weg. Kijk of de magneet en de sensor aan het achterwiel goed zitten.`, 'de snelheidssensor gaf geen snelheid');
+    }
+    // snelheid zoals de aandrijving hem meet (aan het achterwiel, en die geldt voor de ondersteuning), anders GPS
     const gpsOk = L.gps.filter((p) => !p[2] || p[2] <= 25);
-    const spIn = (x, y) => { if (useWheel) { const w = within(L.wheel, x, y); if (w.length >= 2) { w.wheel = true; return w; } } return within(gpsOk, x, y); };
+    const spIn = (x, y) => {
+      if (useWheel) { const w = hasRider ? rid(x, y, 500) : within(L.wheel, x, y); if (w.length >= 2) { w.wheel = true; return w; } }
+      return within(gpsOk, x, y);
+    };
     const cpF = within(L.cp, t - 15000, t - 1000), ped = cpF.filter(pedals), cads = ped.filter((p) => p[2] > 0);
     const wF = mean(ped, 1), cF = mean(cads, 2);
     // hoogste snelheid zonder losse uitschieter: de op een na hoogste meting
     const spF = spIn(t - 15000, t + 1000), top = spF.map((p) => p[1]).sort((a, b) => b - a), vMax = top.length ? top[Math.min(1, top.length - 1)] : null;
-    const byWheel = !!spF.wheel, sp6 = spIn(t - 6000, t), cp6 = within(L.cp, t - 6000, t - 500);
-    const v = mean(sp6, 1), w6 = mean(cp6, 1), c6 = mean(cp6.filter((p) => p[2] > 0), 2);
+    const byWheel = !!spF.wheel, sp6 = spIn(t - 6000, t), cp6 = within(L.cp, t - 6000, t - 500), r6 = rid(t - 6000, t - 500), m6 = mot(t - 6000, t);
+    const v = mean(sp6, 1), w6 = r6.length ? mean(r6, 2) : mean(cp6, 1), c6 = mean(cp6.filter((p) => p[2] > 0), 2), mw6 = m6.length ? mean(m6, 1) : null;
     let bat = null;
     for (const [ms, p] of L.bat) { if (ms > t) break; bat = p; }
 
     // verbinding en stand
     const gap = L.gaps.find(([a, b]) => a <= t + 5000 && b >= t - 30000);
     if (gap) add('gap', 85, 'warn', `De verbinding met de fiets viel weg (van ${fmtMs(gap[0])} tot ${fmtMs(gap[1])} in de rit). Viel de motor tegelijk uit, dan lag het mogelijk aan de fiets zelf; een geel of rood knipperend lampje wijst op een storing.`, 'de verbinding met de fiets viel even weg');
-    else if (!within(L.cp, t - 25000, t + 2000).length) add('noData', 20, 'none', 'Van dit moment zijn geen motorgegevens: de fiets was niet verbonden.', 'geen motorgegevens van dit moment');
     if (mode === 'Uit') add('off', 100, 'ok', 'De motor stond uit (stand Uit). Kies Breeze, River of Rocket voor ondersteuning.', 'de motor stond uit');
     let prevI = null, chAt = null, fromI = null;
     for (const [ms, i] of L.mode) { if (ms > t) break; if (prevI != null && i !== prevI) { chAt = ms; fromI = prevI; } prevI = i; }
@@ -1259,32 +1293,85 @@
       add('modeChange', down ? 45 : 30, down ? 'ok' : 'none', `${Math.max(1, r0((t - chAt) / 1000))} s ervoor schakelde je van ${MODES[fromI]} naar ${mode}${down ? ', een lichtere stand' : ''}.`, `net geschakeld naar ${mode}`);
     }
 
-    // snelheid: vanaf 25 km/u schakelt de motor af
-    if (vMax != null && vMax >= 24.5) add('speed25', 90, 'ok', `Je reed ${r1(vMax)} km/u${byWheel ? '' : ' (volgens GPS)'}. Vanaf 25 km/u schakelt de Fazua de ondersteuning uit; zakt je snelheid eronder, dan helpt hij weer.`, `je reed ${r0(vMax)} km/u, boven 25 km/u stopt de hulp`);
-    else if (vMax != null && vMax >= (byWheel ? 23.5 : 22.5)) add('speedNear', 65, 'ok', `Je reed ${r1(vMax)} km/u${byWheel ? '' : ' volgens GPS'}, vlak onder de 25 km/u waar de motor afschakelt.${byWheel ? '' : ' De fiets meet zijn snelheid aan het achterwiel, en dat kan iets anders uitkomen.'}`, `je reed ${r0(vMax)} km/u, vlak bij de 25 km/u-grens`);
-
-    // trappen: optrekken, weer gaan trappen, niet trappen, trapfrequentie en trapkracht
-    const pre = spIn(t - 15000, t - 3000), vMin = pre.length ? Math.min(...pre.map((p) => p[1])) : null;
-    let restart = false, run0 = null;
-    for (const p of cpF) {
-      if (!pedals(p)) { if (run0 == null) run0 = p[0]; }
-      else { if (run0 != null && p[0] - run0 >= 2000 && p[0] >= t - 12000) restart = true; run0 = null; }
+    // trapsignaal: zonder trapkracht en cadans uit de aandrijving geeft geen enkele stand hulp
+    let sigFault = false;
+    if (hasRider) {
+      // a) helemaal weg: blijven doorrijden zonder enig trapsignaal (bij uitrollen zakt de snelheid wel)
+      const runs = []; let run = null;
+      for (const p of rid(t - 600000, t + 600000)) { // na de rit ook verder kijken, dan klopt de duur
+        const quiet = p[3] < 3 && p[4] === 0;
+        if (quiet && p[1] >= 10) { if (!run) run = { a: p[0], b: p[0], vs: [] }; run.b = p[0]; run.vs.push(p[1]); }
+        else if (!quiet || p[1] < 5) { if (run) runs.push(run); run = null; }
+      }
+      if (run) runs.push(run);
+      const dead = runs.filter((r) => r.a <= t + 2000 && r.b >= t - 15000).sort((p, q) => (q.b - q.a) - (p.b - p.a))[0];
+      if (dead) {
+        const dur = dead.b - dead.a, vs = dead.vs, q = Math.max(1, Math.round(vs.length / 4));
+        const vA = vs.slice(0, q).reduce((s, x) => s + x, 0) / q, vB = vs.slice(-q).reduce((s, x) => s + x, 0) / q;
+        if ((dur >= 30000 && vB >= vA * 0.7) || (dur >= 12000 && vB >= vA * 0.85)) {
+          sigFault = true;
+          const sv = [...vs].sort((x, y) => x - y), lo = r0(sv[Math.floor(sv.length * 0.1)]), hi = r0(sv[Math.floor(sv.length * 0.9)]);
+          const revs = lb(L.crank, dead.b + 1) - lb(L.crank, dead.a);
+          const len = dur >= 90000 ? `${r0(dur / 60000)} minuten` : `${r0(dur / 1000)} seconden`;
+          add('noSignal', 96, 'bad', `De motor kreeg geen trapsignaal: de aandrijving meldde ${len} lang 0 Nm en 0 omw/min${revs <= 1 ? ' en de crankteller stond stil' : ''}, terwijl je ${lo === hi ? lo : `${lo} tot ${hi}`} km/u bleef rijden. Zonder trapsignaal geeft geen enkele stand hulp. Dat wijst op een storing in de trapsensor of de verbinding daarvan: probeer een firmware-update of laat het foutgeheugen uitlezen.`, 'geen trapsignaal: de motor zag je niet trappen');
+        }
+      }
+      // b) haperend: de crank draait (crankteller loopt door), maar de aandrijving ziet vaak geen trapbeweging.
+      //    Bij gewone ritten is dat 1 tot 3% van de metingen.
+      if (!sigFault) {
+        const fw = L.rider.filter((p) => p[0] >= t - 30000 && p[0] <= t + 5000 && p[1] >= 10 && turning(p[0]));
+        const drop = fw.filter((p) => p[4] === 0).length;
+        if (fw.length >= 20 && drop / fw.length >= 0.3) {
+          sigFault = true;
+          const iv = [];
+          for (let i = lb(L.crank, t - 30000) + 1; i < L.crank.length && L.crank[i] <= t + 5000; i++) { const d = L.crank[i] - L.crank[i - 1]; if (d < 2000) iv.push(60000 / d); }
+          const pct = r0((100 * drop) / fw.length), nm = median(fw.map((p) => p[3])), m15 = mot(t - 15000, t), mw = m15.length ? r0(mean(m15, 1)) : null;
+          const help = mw == null ? 'Daardoor hielp de motor weinig.' : mw < 40 ? `Daardoor hielp de motor weinig (${mw} W).` : `Daardoor hielp de motor met horten en stoten (gemiddeld ${mw} W).`;
+          add('flakySignal', 94, 'bad', `Het trapsignaal haperde: je crank draaide${iv.length ? ` (rond ${r0(median(iv))} omw/min)` : ''}, maar de aandrijving zag in ${pct}% van de metingen geen trapbeweging en meestal maar ${nm} Nm (normaal is dat 1 tot 3%). ${help} Dat wijst op een storing in de trapsensor of de verbinding daarvan.`, `het trapsignaal haperde (${pct}% weg)`);
+        }
+      }
     }
-    if (vMin != null && vMin < 3 && v != null && v >= vMin + 4) add('startup', 70, 'ok', 'Je trok op vanuit stilstand. De motor bouwt zijn hulp dan op; hoe snel, stel je in met Ramp-Up in de Fazua-app. Wegrijden in een licht verzet helpt ook.', 'je trok op, de motor bouwt zijn hulp dan op');
-    else if (restart && v != null && v >= 8) add('startup', 68, 'ok', 'Je begon net weer te trappen na het uitrollen. De motor bouwt zijn hulp dan op; hoe snel, stel je in met Ramp-Up in de Fazua-app.', 'je begon weer te trappen, de motor bouwt zijn hulp dan op');
-    else if (cpF.length >= 6 && ped.length / cpF.length < 0.25 && v != null && v > 5) add('notPedaling', 60, 'ok', 'Je trapte (bijna) niet in de seconden ervoor. De motor helpt alleen terwijl je trapt.', 'je trapte niet, de motor helpt alleen als je trapt');
-    if (cads.length >= 4 && cF < 50) add('lowCadence', 75, 'ok', `Je trapte ${r0(cF)} omw/min. De Fazua helpt het best tussen 55 en 125 omw/min: schakel naar een lichter verzet.`, `langzaam getrapt (${r0(cF)} omw/min), schakel lichter`);
-    else if (cads.length >= 4 && cF > 125) add('highCadence', 50, 'ok', `Je trapte ${r0(cF)} omw/min, sneller dan de 125 omw/min waarbij de Fazua nog optimaal helpt. Schakel zwaarder.`, `heel snel getrapt (${r0(cF)} omw/min)`);
-    if ((mode === 'Breeze' || mode === 'River') && ped.length >= 4 && wF < 70) add('lightPedal', 55, 'ok', `Je trapte licht (gemiddeld ${r0(wF)} W). De motor helpt meer naarmate je harder trapt${mode === 'Breeze' ? ', en Breeze is de lichtste stand' : ''}.`, `licht getrapt (${r0(wF)} W), dan helpt de motor weinig`);
-    else if (mode === 'Breeze') add('breeze', 50, 'ok', 'Je reed in Breeze, de lichtste stand voor de grootste actieradius. River of Rocket geeft meer hulp.', 'stand Breeze, de lichtste hulp');
 
-    // trapkracht tegenover snelheid, vergeleken met de rest van de rit
-    const cp10 = within(L.cp, t - 10000, t - 1000).filter(pedals), sp10 = within(L.gps, t - 10000, t), s0 = within(L.gps, t - 12000, t - 8000);
-    if (mi != null && cp10.length >= 4 && sp10.length >= 4 && s0.length) {
-      const w10 = mean(cp10, 1), v10 = mean(sp10, 1);
-      const typ = w10 >= 100 && v10 >= 6 && v10 < 22 && mean(s0, 1) >= 8 ? typicalSpeed(L, mi, w10) : null;
-      if (typ && typ >= v10 * 1.3 && typ - v10 >= 4) add('effortSpeed', 60, 'warn', `Je trapte ${r0(w10)} W en reed ${r0(v10)} km/u. Met hetzelfde vermogen reed je deze rit in ${mode} meestal ${r0(typ)} km/u. Dat past bij een helling of tegenwind, maar kan ook betekenen dat de motor minder hielp.`, `stevig getrapt maar traag (${r0(v10)} km/u)`);
-      else if (typ && Math.abs(typ - v10) <= typ * 0.15) add('normalEffort', 0, 'none', `Bij dit trapvermogen reed je even hard als in de rest van de rit (rond ${r0(v10)} km/u).`);
+    // motor gaf al het maximum van de stand
+    const m10 = mot(t - 10000, t), atMax = m10.filter((p) => p[2] >= 90);
+    if (!sigFault && m10.length >= 8 && mode && mode !== 'Uit' && atMax.length >= m10.length / 2) {
+      const mw = r0(mean(atMax, 1));
+      add('motorMax', 62, 'ok', mode === 'Rocket' ? `De motor gaf al zijn maximum (rond ${mw} W).` : `De motor gaf al het maximum van ${mode} (rond ${mw} W). Kies ${mode === 'Breeze' ? 'River of Rocket' : 'Rocket'} voor meer hulp.`, `de motor gaf al het maximum van ${mode}`);
+    }
+
+    // snelheid: op deze fiets bouwt de motor vanaf ongeveer 24 km/u af en stopt hij rond 27 km/u (gemeten aan het achterwiel)
+    if (vMax != null && vMax >= 26.5) add('speedCut', 90, 'ok', `Je reed ${r1(vMax)} km/u${byWheel ? '' : ' (volgens GPS)'}. Rond 27 km/u stopt de ondersteuning; zakt je snelheid, dan helpt de motor weer.`, `je reed ${r0(vMax)} km/u, daar stopt de hulp`);
+    else if (vMax != null && vMax >= (byWheel ? 24.5 : 23.5)) add('taper', 72, 'ok', `Je reed ${r1(vMax)} km/u${byWheel ? '' : ' (volgens GPS)'}. Vanaf ongeveer 24 km/u bouwt de motor zijn hulp af${mw6 != null ? ` (hij gaf ${r0(mw6)} W)` : ''} en rond 27 km/u stopt hij.`, `je reed ${r0(vMax)} km/u, daar bouwt de motor af`);
+
+    // trappen: optrekken, weer gaan trappen, niet trappen, trapfrequentie en trapkracht. Bij een storing in het
+    // trapsignaal zeggen deze waarden niets over hoe je echt trapte, dus dan slaan we ze over.
+    if (!sigFault) {
+      const pre = spIn(t - 15000, t - 3000), vMin = pre.length ? Math.min(...pre.map((p) => p[1])) : null;
+      let restart = false, run0 = null;
+      for (const p of cpF) {
+        if (!pedals(p)) { if (run0 == null) run0 = p[0]; }
+        else { if (run0 != null && p[0] - run0 >= 2000 && p[0] >= t - 12000) restart = true; run0 = null; }
+      }
+      const r15 = rid(t - 15000, t - 1000);
+      const notPed = hasRider ? r15.length >= 20 && r15.filter((p) => p[3] < 3 && p[4] === 0).length >= r15.length * 0.75 : cpF.length >= 6 && ped.length / cpF.length < 0.25;
+      const pedTxt = hasRider ? 'De aandrijving zag je (bijna) niet trappen in de seconden ervoor, en de motor helpt alleen als hij je ziet trappen. Trapte je wel, dan viel het trapsignaal weg; kijk dan in de grafiek.' : 'Je trapte (bijna) niet in de seconden ervoor. De motor helpt alleen terwijl je trapt.';
+      if (vMin != null && vMin < 3 && v != null && v >= vMin + 4) add('startup', 70, 'ok', 'Je trok op vanuit stilstand. De motor bouwt zijn hulp dan op; hoe snel, stel je in met Ramp-Up in de Fazua-app. Wegrijden in een licht verzet helpt ook.', 'je trok op, de motor bouwt zijn hulp dan op');
+      else if (restart && v != null && v >= 8) add('startup', 68, 'ok', 'Je begon net weer te trappen na het uitrollen. De motor bouwt zijn hulp dan op; hoe snel, stel je in met Ramp-Up in de Fazua-app.', 'je begon weer te trappen, de motor bouwt zijn hulp dan op');
+      else if (notPed && v != null && v > 5) add('notPedaling', 60, 'ok', pedTxt, 'de motor zag je niet trappen');
+      else if (notPed && hasRider && v != null && v > 1.5) add('slowNoPedal', 35, 'none', `Je ging langzaam (rond ${r0(v)} km/u) en de aandrijving zag geen trapbeweging. Liep je met de fiets of rolde je uit, dan klopt dat. Trapte je wel, dan viel het trapsignaal waarschijnlijk weg.`, 'langzaam, en de motor zag je niet trappen');
+      if (cads.length >= 4 && cF < 50) add('lowCadence', 75, 'ok', `Je trapte ${r0(cF)} omw/min. De Fazua helpt het best tussen 55 en 125 omw/min: schakel naar een lichter verzet.`, `langzaam getrapt (${r0(cF)} omw/min), schakel lichter`);
+      else if (cads.length >= 4 && cF > 125) add('highCadence', 50, 'ok', `Je trapte ${r0(cF)} omw/min, sneller dan de 125 omw/min waarbij de Fazua nog optimaal helpt. Schakel zwaarder.`, `heel snel getrapt (${r0(cF)} omw/min)`);
+      if ((mode === 'Breeze' || mode === 'River') && ped.length >= 4 && wF < 70) add('lightPedal', 55, 'ok', `Je trapte licht (gemiddeld ${r0(wF)} W). De motor helpt meer naarmate je harder trapt${mode === 'Breeze' ? ', en Breeze is de lichtste stand' : ''}.`, `licht getrapt (${r0(wF)} W), dan helpt de motor weinig`);
+      else if (mode === 'Breeze') add('breeze', 50, 'ok', 'Je reed in Breeze, de lichtste stand voor de grootste actieradius. River of Rocket geeft meer hulp.', 'stand Breeze, de lichtste hulp');
+
+      // trapkracht tegenover snelheid, vergeleken met de rest van de rit
+      const cp10 = within(L.cp, t - 10000, t - 1000).filter(pedals), sp10 = within(L.gps, t - 10000, t), s0 = within(L.gps, t - 12000, t - 8000);
+      if (mi != null && cp10.length >= 4 && sp10.length >= 4 && s0.length) {
+        const w10 = mean(cp10, 1), v10 = mean(sp10, 1);
+        const typ = w10 >= 100 && v10 >= 6 && v10 < 22 && mean(s0, 1) >= 8 ? typicalSpeed(L, mi, w10) : null;
+        if (typ && typ >= v10 * 1.3 && typ - v10 >= 4) add('effortSpeed', 60, 'warn', `Je trapte ${r0(w10)} W en reed ${r0(v10)} km/u. Met hetzelfde vermogen reed je deze rit in ${mode} meestal ${r0(typ)} km/u. Dat past bij een helling of tegenwind, maar kan ook betekenen dat de motor minder hielp.`, `stevig getrapt maar traag (${r0(v10)} km/u)`);
+        else if (typ && Math.abs(typ - v10) <= typ * 0.15) add('normalEffort', 0, 'none', `Bij dit trapvermogen reed je even hard als in de rest van de rit (rond ${r0(v10)} km/u).`);
+      }
     }
 
     // statusmeldingen van de fiets (betekenis nog onbekend)
@@ -1305,14 +1392,14 @@
     if (L.pauses.some(([a, b]) => t >= a && t <= b)) add('paused', 0, 'none', 'De rit stond op pauze.');
 
     f.sort((a, b) => b.w - a.w);
-    const head = f[0] && f[0].w > 0 ? f[0] : { k: 'none', tone: 'none', text: 'Geen duidelijke oorzaak gevonden: snelheid, stand en trappen zagen er gewoon uit.', short: 'geen duidelijke oorzaak gevonden' };
+    const head = f[0] && f[0].w > 0 ? f[0] : { k: 'none', tone: 'none', text: 'Geen duidelijke oorzaak gevonden: snelheid, stand, trappen en motor zagen er gewoon uit.', short: 'geen duidelijke oorzaak gevonden' };
     const more = f.filter((x) => x !== head && (x.w > 0 || x.k !== 'normalEffort' || head.k === 'none')).slice(0, 4).map((x) => x.text);
-    const facts = [mode && `stand ${mode}`, v != null && `${r1(v)} km/u`, w6 != null && `${r0(w6)} W`, c6 && `${r0(c6)} omw/min`, bat != null && `accu ${bat}%`].filter(Boolean).join(' · ');
+    const facts = [mode && `stand ${mode}`, v != null && `${r1(v)} km/u`, w6 != null && `trappen ${r0(w6)} W`, mw6 != null && `motor ${r0(mw6)} W`, c6 && `${r0(c6)} omw/min`, bat != null && `accu ${bat}%`].filter(Boolean).join(' · ');
     return { t, k: head.k, tone: head.tone, label: VERDICT[head.tone], head: head.text, short: head.short, facts, more };
   }
   const analyseLog = (L) => L._an || (L._an = L.marks.map((t) => analyseMark(L, t)));
 
-  /* Grafiek per rit: drie kleine grafieken onder elkaar met dezelfde tijdas (snelheid, trapvermogen, trapfrequentie),
+  /* Grafiek per rit: kleine grafieken onder elkaar met dezelfde tijdas (snelheid, trapvermogen, trapfrequentie, motorvermogen),
      daaronder de stand. Markeringen als rode lijn met vlag, geen verbinding als grijs vlak. Tik of veeg voor waarden. */
   const MODE_FILL = { Uit: 'light-dark(#d4d8d7, #f5f5f5)', Breeze: 'light-dark(#16a34a, #22c55e)', River: 'light-dark(#2563eb, #3b82f6)', Rocket: 'light-dark(#c026d3, #d946ef)' };
   const CHART_INK = 'light-dark(#0f766e, #2dd4bf)';
@@ -1330,11 +1417,30 @@
     };
     const hold = (a, ms) => { const g = Math.ceil(ms / bin); let li = -1e9, lv = null; return a.map((v, i) => { if (v != null) { li = i; lv = v; return v; } return i - li <= g ? lv : null; }); };
     const offline = (i) => L.gaps.some(([a, b]) => mid(i) >= a && mid(i) < b);
+    // logregels komen alleen als een waarde verandert: per vak het gemiddelde van de geldende waarde (sample-and-hold)
+    const held = (pts, val) => {
+      const out = new Array(nb).fill(null); if (!pts.length) return out;
+      const step = Math.max(250, Math.min(1000, bin / 2)); let j = 0, last = null;
+      for (let i = 0; i < nb; i++) {
+        if (offline(i)) continue;
+        let s = 0, c = 0;
+        for (let ms = from + i * bin; ms < from + (i + 1) * bin && ms <= L.end; ms += step) {
+          while (j < pts.length && pts[j][0] <= ms) last = pts[j++];
+          if (last) { s += val(last, ms); c++; }
+        }
+        if (c) out[i] = s / c;
+      }
+      return out;
+    };
+    // trapwaarden van Cycling Power vallen naar 0 als de crankteller 3 s niet meer liep
+    const still = (ms) => { if (!L.crank.length) return false; const k = lb(L.crank, ms + 1) - 1; return k < 0 || ms - L.crank[k] > 3000; };
+    const rider = L.rider.length > 20;
     const series = [
-      { t: 'Snelheid', u: 'km/u', d: hold(avg(L.gps, 1), 10000), min: 30, dec: 1 },
-      { t: 'Trapvermogen', u: 'W', d: hold(avg(L.cp, 1), 5000).map((v, i) => (offline(i) ? null : v)), min: 200, dec: 0, area: true },
-      { t: 'Trapfrequentie', u: 'omw/min', d: hold(avg(L.cp, 2), 5000).map((v, i) => (offline(i) ? null : v)), min: 100, dec: 0 },
+      { t: 'Snelheid', u: 'km/u', d: rider ? held(L.rider, (p) => p[1]) : hold(avg(L.gps, 1), 10000), min: 30, dec: 1 },
+      { t: 'Trapvermogen', u: 'W', rl: 'jij', d: rider ? held(L.rider, (p) => p[2]) : held(L.cp, (p, ms) => (still(ms) ? 0 : p[1])), min: 200, dec: 0, area: true },
+      { t: 'Trapfrequentie', u: 'omw/min', d: held(L.cp, (p, ms) => (still(ms) ? 0 : p[2])), min: 100, dec: 0 },
     ];
+    if (L.motor.length) series.push({ t: 'Motorvermogen', u: 'W', rl: 'motor', d: held(L.motor, (p) => p[1]), min: 200, dec: 0, area: true });
     const marks = L.marks.map((ms, j) => [ms, j]).filter(([ms]) => ms >= from && ms <= to);
     const ML = marks.length ? 14 : 0, TH = 16, PH = 54, SP = 10, BAND = 18, by = ML + series.length * (TH + PH + SP), H = by + BAND + 18;
     const x = (ms) => PL + ((Math.min(Math.max(ms, from), to) - from) / span) * pw, bx = (i) => x(mid(i));
@@ -1416,7 +1522,7 @@
       const near = L.marks.some((t) => Math.abs(t - ms) <= Math.max(2 * bin, view ? 1000 : 5000));
       const rel = view ? Math.round((ms - view.mark) / 1000) : 0;
       const when = view ? (rel < 0 ? `${-rel} s ervoor` : rel > 0 ? `${rel} s erna` : 'markering') : fmtMs(ms);
-      read.textContent = [when, ...series.map((s) => (s.d[i] == null ? null : `${nf(s.d[i], s.dec)} ${s.u}`)), modeAt(ms), near ? '⚑ gemarkeerd' : null].filter(Boolean).join(' · ');
+      read.textContent = [when, ...series.map((s) => (s.d[i] == null ? null : `${s.rl ? s.rl + ' ' : ''}${nf(s.d[i], s.dec)} ${s.u}`)), modeAt(ms), near ? '⚑ gemarkeerd' : null].filter(Boolean).join(' · ');
     };
     el.addEventListener('pointerdown', show);
     el.addEventListener('pointermove', show);
@@ -1492,7 +1598,7 @@
     for (const r of list) {
       if (state.rides.some((x) => x.at === r.at)) continue; // al eerder overgenomen
       const rit = { id: r.id, at: r.at, end: r.end, km: r.km, mins: r.mins, max: r.max, mode: r.mode, modes: r.modes };
-      if (hasMotorLog) { try { const t = NATIVE.motorLog(String(r.at)); if (t) { const L = parseMotorLog(t); rit.motor = motorSummary(L); if (L.marks.length) rit.motor.why = analyseLog(L).map((a) => a.k); } } catch {} }
+      if (hasMotorLog) { try { const t = NATIVE.motorLog(String(r.at)); if (t) { const L = parseMotorLog(t); rit.motor = motorSummary(L); if (L.marks.length) { rit.motor.why = analyseLog(L).map((a) => a.k); rit.motor.whyV = AN_V; } } } catch {} }
       state.rides.push(rit); state.odo += r.km; added.push(rit);
     }
     state.rides.sort((a, b) => b.at - a.at);
@@ -1562,7 +1668,7 @@
   /** Analyse van elke markering onder de grafiek; de oorzaken gaan ook naar het overzicht in Totaal. */
   function renderMarks(r, L) {
     const el = $('mc-marks'), an = analyseLog(L), why = an.map((a) => a.k);
-    if (r.motor && JSON.stringify(r.motor.why || []) !== JSON.stringify(why)) { r.motor.why = why; save(); }
+    if (r.motor && (r.motor.whyV !== AN_V || JSON.stringify(r.motor.why || []) !== JSON.stringify(why))) { r.motor.why = why; r.motor.whyV = AN_V; save(); }
     if (!el) return;
     if (!an.length) { el.innerHTML = ''; return; }
     el.innerHTML = `<h3 class="mk-title">${an.length === 1 ? 'Markering' : `${an.length} markeringen`}</h3>` + an.map((a, i) => `
