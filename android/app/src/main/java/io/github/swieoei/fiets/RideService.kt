@@ -28,7 +28,8 @@ import kotlin.math.max
 /**
  * Meet op de achtergrond, ook met het scherm uit of de app dicht:
  * - verbindt met de fiets zodra Android hem in de buurt ziet (BikePresenceService) of de app opent
- * - start de rit bij verbinden, telt GPS-afstand zoals de web-app, stopt na 5 min stilstand
+ * - start de rit bij verbinden en meet met de snelheid en trip die de fiets zelf doorgeeft; zonder die
+ *   gegevens telt GPS, zoals in de web-app. Stopt na 5 min stilstand
  * - blijft de fiets aan na zo'n stop, dan start een nieuwe rit zodra je weer rijdt
  * - afgeronde ritten gaan in een wachtrij; de web-app neemt ze over bij het openen
  */
@@ -49,6 +50,8 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         private const val LINGER = 60_000L          // zo lang zoeken na openen van de app
         private const val PRESENT_WAIT = 10 * 60_000L // fiets in de buurt maar niet te verbinden: zo lang blijven proberen
         private const val OFFLINE_STOP = 2 * 60_000L // fiets uit tijdens de rit: rit na 2 min afsluiten
+        private const val WHEEL = "fd6d-01"          // snelheid (0,1 km/u) en trip (m) van de aandrijving
+        private const val WHEEL_START = 5.0          // km/u waarbij een nieuwe rit begint als de fiets nog aan staat
         private val NL: Locale = Locale.forLanguageTag("nl-NL")
         private val MODE_COLOR = mapOf("Uit" to 0xFFE5E7EB.toInt(), "Breeze" to 0xFF22C55E.toInt(), "River" to 0xFF3B82F6.toInt(), "Rocket" to 0xFFD946EF.toInt())
 
@@ -74,6 +77,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
     private var offlineSince = 0L
     private var lastSaved = 0L
     private var lastNotif = 0L
+    private var lastPub = 0L
     private var fgTypes = 0
     private var wake: PowerManager.WakeLock? = null
     private var powerReceiver: BroadcastReceiver? = null
@@ -195,7 +199,19 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         val hex = value.toHex()
         val now = System.currentTimeMillis()
         if (Live.raw.put(ch, hex) != hex && ch in Live.PERSIST) store.setRaw(ch, hex, now)
+        if (ch == WHEEL && value.size >= 4) onWheel(value, now)
         if (engine.active) motorLog.data(ch, hex, now)
+    }
+
+    /** De fiets meet zelf snelheid en afstand: dat telt, ook als Android op de achtergrond geen GPS geeft. */
+    private fun onWheel(v: ByteArray, now: Long) {
+        fun u16(i: Int) = (v[i].toInt() and 0xff) or ((v[i + 1].toInt() and 0xff) shl 8)
+        val kmh = u16(0) / 10.0
+        // fiets staat nog aan na 5 min stilstand: nieuwe rit zodra het wiel weer draait
+        if (!engine.active && autoStart && kmh >= WHEEL_START) startRide(now)
+        engine.onWheel(kmh, u16(2), now, store.mode ?: "River")
+        if (engine.active && now - lastSaved > 10_000) saveRide()
+        if (now - lastPub >= 1000) publish(false)
     }
 
     // ---------- rit ----------
@@ -205,7 +221,11 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         engine.start(now)
         motorLog.start(engine.started, HashMap(Live.raw), now)
         anchor = null
-        engine.gps = if (gpsAllowed()) "Rit gestart. GPS zoeken…" else "Rit gestart. Sta locatie 'altijd' toe, anders meet GPS niet op de achtergrond"
+        engine.gps = when {
+            Live.raw.containsKey(WHEEL) -> "Meet via de fiets"
+            gpsAllowed() -> "Rit gestart. GPS zoeken…"
+            else -> "Rit gestart. Sta locatie 'altijd' toe, anders meet GPS niet op de achtergrond"
+        }
         wakeOn()
         updateGps()
         saveRide()
@@ -250,8 +270,8 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
         val mode = store.mode ?: "River"
         if (engine.active) {
             if (bike.connected || manual || engine.paused) engine.onFix(f, mode)
-            else { engine.speed = 0.0; engine.gps = "Fiets niet verbonden: afstand telt even niet mee" }
-        } else if (bike.connected && autoStart && f.accuracy <= 35) {
+            else { engine.speed = 0.0; engine.gps = "Fiets niet verbonden: zoeken…" }
+        } else if (bike.connected && autoStart && f.accuracy <= 35 && !engine.wheelFresh(now)) {
             // fiets staat nog aan na 5 min stilstand: nieuwe rit zodra je weer rijdt
             val a = anchor
             if (a == null) anchor = f
@@ -289,6 +309,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
             .put("dist", engine.dist).put("moving", engine.moving).put("max", engine.maxSpeed)
             .put("started", engine.started).put("lastMove", engine.lastMove)
             .put("paused", engine.paused).put("manual", manual)
+            .put("trip", engine.trip).put("tripAt", engine.tripAt)
             .put("byMode", JSONObject().also { o -> engine.byMode.forEach { (k, v) -> o.put(k, v) } })
             .toString()
     }
@@ -299,7 +320,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
             val o = JSONObject(s)
             val bm = o.optJSONObject("byMode")
             val byMode = bm?.keys()?.asSequence()?.associateWith { bm.getDouble(it) } ?: emptyMap()
-            engine.restore(o.getDouble("dist"), o.getLong("moving"), o.getDouble("max"), o.getLong("started"), o.getLong("lastMove"), o.optBoolean("paused"), byMode)
+            engine.restore(o.getDouble("dist"), o.getLong("moving"), o.getDouble("max"), o.getLong("started"), o.getLong("lastMove"), o.optBoolean("paused"), byMode, o.optInt("trip", -1), o.optLong("tripAt", 0))
             manual = o.optBoolean("manual")
             // app was te lang weg: rit nu afsluiten (eindtijd = laatste beweging)
             if (engine.idleExpired(System.currentTimeMillis())) stopRide()
@@ -323,6 +344,7 @@ class RideService : Service(), BikeGatt.Listener, LocationListener {
     }
 
     private fun publish(notify: Boolean) {
+        lastPub = System.currentTimeMillis()
         Live.connected = bike.connected
         Live.gps = engine.gps
         Live.ride = JSONObject()

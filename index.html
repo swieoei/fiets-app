@@ -32,10 +32,32 @@
   body[data-mode="Rocket"] { --accent: light-dark(#c026d3, #d946ef); --on-accent: #fff; --accent-ink: light-dark(#a21caf, #e879f9); --accent-soft: light-dark(#fae8ff, #3b1240); }
   header { border-bottom: 4px solid var(--accent); margin-bottom: 14px; transition: border-color .3s; }
   .big { color: var(--accent-ink); transition: color .3s; }
-  .bars { display: flex; align-items: flex-end; gap: 6px; height: 120px; margin-top: 6px; }
-  .bars div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 11px; color: var(--muted); }
-  .bars i { display: block; width: 100%; background: var(--accent); border-radius: 6px 6px 2px 2px; min-height: 2px; margin: 4px 0; }
   .share { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--bg); margin: 6px 0 10px; }
+  /* Per week: gestapelde staven per stand, streeplijn op het gemiddelde */
+  .wk-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .wk-head b { display: block; font-size: 28px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .wk-head span { display: block; font-size: 13px; color: var(--muted); }
+  .wk-plot { --lab: 46px; position: relative; display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; height: 136px; margin-top: 14px; padding-right: var(--lab); }
+  .wk-col { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-height: 0; min-width: 0; padding: 0; border: 0; border-radius: 8px 8px 0 0; background: none; color: var(--muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .wk-col[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
+  .wk-stack { display: flex; flex-direction: column-reverse; gap: 2px; width: 64%; max-width: 24px; min-height: 2px; border-radius: 4px 4px 0 0; overflow: hidden; margin-top: 2px; background: var(--card); }
+  .wk-stack i { display: block; background: var(--c); min-height: 2px; }
+  .wk-stack.none { background: var(--line); border-radius: 1px; }
+  .wk-col .v { padding: 0 2px; background: var(--card); border-radius: 3px; line-height: 1.25; }
+  .wk-col[aria-pressed="true"] .v { background: none; }
+  .wk-line { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--muted); pointer-events: none; }
+  .wk-line span { position: absolute; right: 0; top: 0; transform: translateY(-50%); background: var(--card); padding-left: 5px; font-size: 11px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  .wk-x small { display: block; font-size: 10px; font-weight: 600; }
+  .wk-x { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; padding-right: 46px; margin-top: 4px; border-top: 1px solid var(--line); padding-top: 4px; font-size: 11px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+  .wk-nav[hidden] { display: none; }
+  .wk-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .wk-row { display: grid; grid-template-columns: 70px 1fr auto 40px; align-items: center; gap: 10px; padding: 7px 0; font-size: 14px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .wk-stand { margin-top: 12px; }
+  .wk-row:first-child { border-top: 0; }
+  .wk-row .nm::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 7px; border: 1px solid var(--line); }
+  .wk-row .br { height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; }
+  .wk-row .br i { display: block; height: 100%; border-radius: 4px; background: var(--c); min-width: 2px; }
+  .wk-row .pc { text-align: right; color: var(--muted); }
   .share i { display: block; height: 100%; }
   /* Rit-scherm: zwart kleurendisplay, beeldvullend boven de navigatie, zonder scrollen */
   body.rit { padding-bottom: calc(64px + env(safe-area-inset-bottom)); background: #020304; }
@@ -516,8 +538,20 @@
       <div class="stats" id="per-stats" style="margin-top:0"></div>
     </div>
     <div class="card">
-      <h2>Km per week</h2>
-      <div class="bars" id="week-bars"></div>
+      <h2>Per week</h2>
+      <div class="wk-head">
+        <div aria-live="polite"><b id="wk-km"></b><span id="wk-sub"></span><span id="wk-sub2"></span></div>
+        <button class="small" id="wk-avg" hidden>Gemiddelde</button>
+      </div>
+      <div class="wk-plot" id="wk-plot"></div>
+      <div class="wk-x" id="wk-x" aria-hidden="true"></div>
+      <div class="wk-nav" id="wk-nav" hidden>
+        <button class="small" id="wk-old" aria-label="Eerdere weken">&lsaquo; Eerder</button>
+        <span id="wk-range"></span>
+        <button class="small" id="wk-new" aria-label="Latere weken">Later &rsaquo;</button>
+      </div>
+      <div class="wk-stand" id="wk-stand"></div>
+      <p class="hint" id="wk-hint"></p>
     </div>
     <div class="card">
       <h2>Km per ondersteuningsstand</h2>
@@ -609,6 +643,7 @@
   const MODE_COLOR = { Uit: '#e5e7eb', Breeze: '#22c55e', River: '#3b82f6', Rocket: '#d946ef' };
   const SKIN_MODE = { neon: { Uit: '#fff4e6', Breeze: '#2dfcb4', River: '#22e5ff', Rocket: '#ff3cac' } };
   const modeColor = (m) => (SKIN_MODE[state.skin] || {})[m] || (m === 'Uit' ? '#f5f5f5' : MODE_COLOR[m]);
+  const dataColor = (m) => (m === 'Uit' ? 'light-dark(#8b9794, #f5f5f5)' : modeColor(m)); // in statistieken: Uit ook op een lichte kaart zichtbaar
   const OLD_MODE = { Eco: 'Breeze', Tour: 'River', Sport: 'Rocket', Turbo: 'Rocket' };
   const KEY = 'fiets-app-v1';
   const DAY = 86400000;
@@ -714,15 +749,73 @@
       stat(nf(sumKm(weekStart(Date.now())), 0), 'km deze week'), stat(nf(sumKm(m), 0), 'km deze maand'),
       stat(nf(sumKm(y), 0), 'km dit jaar'), stat(R.length ? nf(km / R.length, 1) : '-', 'gem. km per rit'),
     ].join('');
-    const weeks = [];
-    for (let i = 7; i >= 0; i--) { const s = weekStart(Date.now()) - i * 7 * DAY; weeks.push({ s, km: R.filter((r) => r.at >= s && r.at < s + 7 * DAY).reduce((a, r) => a + r.km, 0) }); }
-    const maxW = Math.max(1, ...weeks.map((w) => w.km));
-    $('week-bars').innerHTML = weeks.map((w) => `<div title="${nf(w.km, 1)} km">${w.km ? nf(w.km, 0) : ''}<i style="height:${(w.km / maxW) * 80}%"></i>${new Date(w.s).toLocaleDateString('nl-NL', { day: 'numeric', month: 'numeric' })}</div>`).join('');
-    const kmIn = (r, md) => (r.modes ? r.modes[md] || 0 : r.mode === md ? r.km : 0);
+    renderWeeks();
     const per = MODES.map((md) => ({ md, km: R.reduce((a, r) => a + kmIn(r, md), 0) })).filter((x) => x.km > 0);
-    $('mode-share').innerHTML = per.map((x) => `<i style="width:${(x.km / km) * 100}%;background:${modeColor(x.md)}"></i>`).join('');
-    $('mode-legend').innerHTML = per.length ? per.map((x) => `<span style="--c:${modeColor(x.md)}">${x.md} ${nf(x.km, x.km < 10 ? 1 : 0)} km (${Math.round((x.km / km) * 100)}%)</span>`).join('') : '<span class="empty">Nog geen ritten</span>';
+    $('mode-share').innerHTML = per.map((x) => `<i style="width:${(x.km / km) * 100}%;background:${dataColor(x.md)}"></i>`).join('');
+    $('mode-legend').innerHTML = per.length ? per.map((x) => `<span style="--c:${dataColor(x.md)}">${x.md} ${nf(x.km, x.km < 10 ? 1 : 0)} km (${Math.round((x.km / km) * 100)}%)</span>`).join('') : '<span class="empty">Nog geen ritten</span>';
   }
+
+  /* ---------- Per week: km per stand en het gemiddelde ---------- */
+  const WEEKS = 8; // weken in beeld
+  const wk = { page: 0, sel: null }; // page: zoveel keer 8 weken terug; sel: aangetikte week (begin), null = gemiddelde week
+  const kmIn = (r, md) => (r.modes ? r.modes[md] || 0 : r.mode === md ? r.km : 0);
+  const addWeeks = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + 7 * n); return d.getTime(); }; // via de kalender, klopt ook rond zomer- en wintertijd
+  function weekNr(s) { // ISO-weeknummer: de donderdag bepaalt het jaar
+    const th = new Date(s); th.setDate(th.getDate() + 3);
+    return Math.round((s - weekStart(new Date(th.getFullYear(), 0, 4).getTime())) / (7 * DAY)) + 1;
+  }
+  function sumRange(from, to) {
+    const rs = state.rides.filter((r) => r.at >= from && r.at < to), per = {};
+    for (const md of MODES) { const k = rs.reduce((a, r) => a + kmIn(r, md), 0); if (k > 0) per[md] = k; }
+    return { s: from, km: rs.reduce((a, r) => a + r.km, 0), n: rs.length, mins: rs.reduce((a, r) => a + (r.mins || 0), 0), per };
+  }
+  function renderWeeks() {
+    const R = state.rides, cur = weekStart(Date.now());
+    const day = (t) => new Date(t).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }).replace('.', '');
+    const km1 = (k) => `${nf(k, k < 100 ? 1 : 0)} km`;
+    // gemiddelde over de volle weken sinds de eerste rit; deze week is nog niet klaar en telt niet mee
+    const first = R.length ? weekStart(R.reduce((m, r) => Math.min(m, r.at), Infinity)) : cur;
+    const full = Math.max(0, Math.round((cur - first) / (7 * DAY)));
+    const avg = full ? sumRange(first, cur) : sumRange(cur, addWeeks(cur, 1)), n = full || 1;
+    const avgKm = avg.km / n;
+    const end = addWeeks(cur, 1 - WEEKS * wk.page), start = addWeeks(end, -WEEKS);
+    const weeks = Array.from({ length: WEEKS }, (_, i) => { const s = addWeeks(start, i); return sumRange(s, addWeeks(s, 1)); });
+    const max = Math.max(1, avgKm, ...weeks.map((w) => w.km)), H = 84; // % van de hoogte; erboven staat het getal
+    const last = (w) => addWeeks(w.s, 1) - DAY / 2;
+    const label = (w) => `week ${weekNr(w.s)}, ${new Date(w.s).getMonth() === new Date(last(w)).getMonth() ? new Date(w.s).getDate() : day(w.s)} t/m ${day(last(w))}`;
+    $('wk-plot').innerHTML = weeks.map((w) => {
+      const parts = MODES.filter((md) => w.per[md]);
+      const txt = `${label(w)}: ${w.n ? `${km1(w.km)}, ${parts.map((md) => `${md} ${km1(w.per[md])}`).join(', ')}` : 'geen ritten'}`;
+      return `<button class="wk-col" type="button" data-s="${w.s}" aria-pressed="${wk.sel === w.s}" aria-label="${esc(txt)}">${w.km ? `<span class="v">${nf(w.km, 0)}</span>` : ''}`
+        + (w.km ? `<span class="wk-stack" style="height:${(w.km / max) * H}%">${parts.map((md) => `<i style="--c:${dataColor(md)};flex:${w.per[md]} 1 0"></i>`).join('')}</span>` : '<span class="wk-stack none"></span>') + '</button>';
+    }).join('') + (full ? `<div class="wk-line" style="bottom:${(avgKm / max) * H}%"><span>gem. ${nf(avgKm, 0)}</span></div>` : '');
+    $('wk-x').innerHTML = weeks.map((w, i) => { // dag van de maandag; maand eronder als die wisselt
+      const d = new Date(w.s), mnd = !i || d.getMonth() !== new Date(weeks[i - 1].s).getMonth();
+      return `<span>${d.getDate()}${mnd ? `<small>${d.toLocaleDateString('nl-NL', { month: 'short' }).replace('.', '')}</small>` : ''}</span>`;
+    }).join('');
+    // kop en standen: de aangetikte week, anders de gemiddelde week
+    const sel = weeks.find((w) => w.s === wk.sel);
+    const per = sel ? sel.per : Object.fromEntries(Object.entries(avg.per).map(([md, k]) => [md, k / n]));
+    const tot = Object.values(per).reduce((a, k) => a + k, 0), top = Math.max(0, ...Object.values(per));
+    const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)}u ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)} min`);
+    $('wk-km').textContent = R.length ? km1(sel ? sel.km : avgKm) : '-';
+    $('wk-sub').textContent = sel ? label(sel) : full ? `gemiddeld per week, over ${full} ${full === 1 ? 'volle week' : 'volle weken'}` : R.length ? 'deze week tot nu toe' : 'nog geen ritten';
+    $('wk-sub2').textContent = sel ? [sel.n ? `${sel.n} ${sel.n === 1 ? 'rit' : 'ritten'}` : 'geen ritten', sel.mins ? hm(sel.mins) : ''].filter(Boolean).join(' · ')
+      : full ? `${nf(avg.n / n, 1)} ritten per week` : '';
+    $('wk-avg').hidden = !sel;
+    $('wk-stand').innerHTML = tot ? MODES.filter((md) => per[md]).map((md) => `<div class="wk-row" style="--c:${dataColor(md)}"><span class="nm">${md}</span><span class="br"><i style="width:${(per[md] / top) * 100}%"></i></span><span>${km1(per[md])}</span><span class="pc">${Math.round((per[md] / tot) * 100)}%</span></div>`).join('')
+      : `<div class="empty">${R.length ? 'In deze week niet gefietst.' : 'Je gebruik per stand verschijnt na je eerste rit.'}</div>`;
+    const older = first < start;
+    $('wk-nav').hidden = !older && !wk.page;
+    $('wk-old').disabled = !older; $('wk-new').disabled = !wk.page;
+    $('wk-range').textContent = `${day(start)} - ${day(end - DAY / 2)}`;
+    $('wk-hint').textContent = R.length ? `Tik op een week voor het gebruik per stand in die week.${full ? ' Het gemiddelde telt alle volle weken sinds je eerste rit, ook weken zonder rit; deze week telt pas mee als hij om is.' : ' Het gemiddelde verschijnt na je eerste volle week.'}` : '';
+  }
+  $('wk-plot').addEventListener('click', (e) => { const b = e.target.closest('.wk-col'); if (!b) return; const s = Number(b.dataset.s); wk.sel = wk.sel === s ? null : s; renderWeeks(); });
+  $('wk-avg').addEventListener('click', () => { wk.sel = null; renderWeeks(); });
+  $('wk-old').addEventListener('click', () => { wk.page++; wk.sel = null; renderWeeks(); });
+  $('wk-new').addEventListener('click', () => { wk.page = Math.max(0, wk.page - 1); wk.sel = null; renderWeeks(); });
+
   document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
   function renderOdo() { $('odo').textContent = nf(state.odo, 0) + ' km'; $('disp-odo').textContent = 'totaal ' + nf(state.odo, 0) + ' km'; }

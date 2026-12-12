@@ -34,11 +34,15 @@ data class RideRecord(
  * - rijtijd telt alleen bij beweging (> 2 km/u), max. 30 s per stap
  * - na 5 minuten zonder beweging stopt de rit; de eindtijd is de laatste beweging,
  *   dus de stilstand valt eraf
+ * Geeft de fiets zelf snelheid en trip door (onWheel), dan tellen die in plaats van GPS. Zo meet de app
+ * ook met de telefoon in je zak, als Android op de achtergrond geen locatie geeft.
  */
 class RideEngine {
     companion object {
         const val IDLE_STOP = 5 * 60_000L
         const val MIN_KM = 0.05
+        const val WHEEL_FRESH = 5_000L     // zo lang na de laatste meting van de fiets telt GPS niet mee
+        const val WHEEL_GAP = 3 * 60_000L  // langer geen meting: opnieuw beginnen vanaf de huidige tripstand
         val MODES = listOf("Uit", "Breeze", "River", "Rocket")
 
         fun haversine(a: Fix, b: Fix): Double {
@@ -60,6 +64,8 @@ class RideEngine {
     var speed = 0.0                      // km/u, voor de weergave
     var gps = ""                         // statusregel voor het scherm
     val byMode = linkedMapOf<String, Double>() // km per stand
+    var trip = -1; private set           // tripteller van de fiets in meter, -1 = nog niet gezien
+    var tripAt = 0L; private set
     private var last: Fix? = null
 
     fun start(now: Long) {
@@ -71,8 +77,9 @@ class RideEngine {
     }
 
     /** Lopende rit terugzetten na een herstart van de app; de volgende meting begint een nieuw stuk. */
-    fun restore(dist: Double, moving: Long, maxSpeed: Double, started: Long, lastMove: Long, paused: Boolean, byMode: Map<String, Double>) {
+    fun restore(dist: Double, moving: Long, maxSpeed: Double, started: Long, lastMove: Long, paused: Boolean, byMode: Map<String, Double>, trip: Int = -1, tripAt: Long = 0L) {
         active = true
+        this.trip = trip; this.tripAt = tripAt
         this.paused = paused
         this.dist = dist; this.moving = moving; this.maxSpeed = maxSpeed
         this.started = started; this.lastMove = lastMove
@@ -88,7 +95,44 @@ class RideEngine {
         if (active && paused) { paused = false; last = null; lastMove = now }
     }
 
+    /** Meet de fiets zelf (meting van hoogstens [WHEEL_FRESH] oud)? Dan is GPS niet nodig. */
+    fun wheelFresh(now: Long) = trip >= 0 && now - tripAt <= WHEEL_FRESH
+
+    /**
+     * Meting van de fiets zelf, ongeveer elke 0,4 s: snelheid in km/u en tripteller in meter.
+     * De trip loopt door als de verbinding even weg is; die meters komen er bij het opnieuw verbinden bij.
+     */
+    fun onWheel(kmh: Double, tripM: Int, now: Long, mode: String) {
+        val t0 = trip
+        val dt = (now - tripAt).coerceAtLeast(1) // twee metingen in dezelfde ms of een bijgestelde klok
+        trip = tripM; tripAt = now
+        if (!active) return
+        gps = "Meet via de fiets"
+        speed = if (!paused && kmh > 1.5) kmh else 0.0
+        if (paused) return
+        if (t0 < 0 || dt > WHEEL_GAP) { if (kmh > 2) lastMove = now; return }
+        val d = when {
+            tripM >= t0 -> tripM - t0
+            t0 > 65_000 && tripM < 1_000 -> tripM + 65_536 - t0 // teller (2 bytes) is rond
+            else -> tripM                                        // fiets uit en weer aan: teller begint op 0
+        }
+        val real = d <= dt / 1000.0 * 80 / 3.6 + 20              // onrealistische sprong telt niet
+        if (d > 0 && real) {
+            dist += d
+            byMode[mode] = (byMode[mode] ?: 0.0) + d / 1000.0
+        }
+        if (kmh > 2 || (real && d / (dt / 1000.0) * 3.6 > 2)) {
+            moving += min(dt, 30_000L)
+            lastMove = now
+            maxSpeed = max(maxSpeed, min(kmh, 80.0))
+        }
+    }
+
     fun onFix(f: Fix, mode: String) {
+        if (wheelFresh(f.time)) {
+            if (f.accuracy <= 35) last = f // GPS loopt mee als reserve, maar telt niet dubbel
+            return
+        }
         if (f.accuracy > 35) {
             gps = "Wachten op beter GPS-signaal (±${f.accuracy.roundToInt()} m)"
             return
