@@ -720,10 +720,10 @@
     // Trappen en accu: uit de motorlog van elke rit
     const MR = R.filter((r) => r.motor);
     $('motor-card').hidden = !(MR.length || hasMotorLog);
-    const kmAvg = (f) => { let s = 0, k = 0; for (const r of MR) { const v = f(r.motor); if (v != null) { s += v * r.km; k += r.km; } } return k ? s / k : null; };
+    const kmAvg = (f) => { let s = 0, k = 0; for (const r of MR) { const v = f(r.motor); if (v != null) { s += v * logKm(r); k += logKm(r); } } return k ? s / k : null; };
     const avgW = kmAvg((x) => x.w), avgC = kmAvg((x) => x.rpm);
     let whSum = 0, kmSum = 0;
-    for (const r of MR) { const x = r.motor; if (x.bat0 != null && x.bat1 != null && x.bat1 <= x.bat0) { whSum += ((x.bat0 - x.bat1) / 100) * state.battery.cap; kmSum += r.km; } }
+    for (const r of MR) { const x = r.motor; if (x.bat0 != null && x.bat1 != null && x.bat1 <= x.bat0) { whSum += ((x.bat0 - x.bat1) / 100) * state.battery.cap; kmSum += logKm(r); } }
     const topW = MR.reduce((a, r) => Math.max(a, r.motor.wMax || 0), 0), marks = MR.reduce((a, r) => a + (r.motor.marks || 0), 0);
     $('motor-stats').innerHTML = [
       stat(avgW != null ? `${Math.round(avgW)} W` : '-', 'gem. trapvermogen'),
@@ -1266,6 +1266,11 @@
     L.wheel = w.filter((p) => p[1] != null).map(([ms, r]) => [ms, r * C * 3.6]);
   }
   /** Samenvatting voor het logboek: gemiddelden tijdens het trappen, accu en motorkilometers. */
+  /** Deel van de rit (km) dat in de motorlog staat. Ritten die Scayo t/m 1.3 na 5 minuten afkapte zijn langer dan hun log; de rest komt van de kilometerteller. */
+  function logKm(r) {
+    const m = r.motor, k = m && m.odo0 != null && m.odo1 != null ? m.odo1 - m.odo0 : 0;
+    return k > 0.2 && r.km > k + 0.5 ? k : r.km;
+  }
   function motorSummary(L) {
     let n = 0, sw = 0, sc = 0, wMax = 0;
     for (const [, w, c] of L.cp) { if (c > 0) { n++; sw += w; sc += c; } if (w > wMax) wMax = w; }
@@ -1781,9 +1786,9 @@
       if (m.bat0 != null && m.bat1 != null && m.bat1 <= m.bat0) {
         const used = m.bat0 - m.bat1, wh = (used / 100) * cap;
         out.push(stat(`${m.bat0} → ${m.bat1}%`, `accu, ${nf(wh, 0)} Wh verbruikt`));
-        if (r.km >= 1 && used > 0) out.push(stat(nf(wh / r.km, 1), 'Wh per km'));
+        if (logKm(r) >= 1 && used > 0) out.push(stat(nf(wh / logKm(r), 1), 'Wh per km'));
       }
-      if (m.odo0 != null && m.odo1 != null) out.push(stat(nf(m.odo1 - m.odo0, 1), 'km volgens de motor'));
+      if (m.odo0 != null && m.odo1 != null) out.push(stat(nf(m.odo1 - m.odo0, 1), logKm(r) < r.km ? 'km in de motorlog, de rest van de kilometerteller' : 'km volgens de motor'));
       if (m.wMax) out.push(stat(`${m.wMax} W`, 'hoogste trapvermogen'));
       if (m.marks) out.push(stat(m.marks, 'keer gemarkeerd'));
     }
