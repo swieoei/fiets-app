@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Alles blijft op dit apparaat: de pagina mag niets naar buiten sturen of ophalen (alleen eigen bestanden en lokale blob-URL's). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#14110f">
+<title>Vakantiefilm</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img src="icon.svg" alt="" width="36" height="36">
+    <div>
+      <h1>Vakantiefilm</h1>
+      <p class="privacy"><span class="lock" aria-hidden="true">●</span> Alles blijft op dit apparaat. Muziek en video's worden nergens naartoe gestuurd.</p>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="card" id="stap-muziek">
+    <h2><span class="num">1</span> Muziek</h2>
+    <div class="drop" id="drop-muziek" tabindex="0" role="button" aria-label="Kies een muziekbestand">
+      <input type="file" id="in-muziek" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg" hidden>
+      <strong>Kies een nummer</strong> of sleep het hierheen
+      <span class="hint">mp3, m4a, wav, flac</span>
+    </div>
+    <div id="muziek-info" class="muziek-info" hidden>
+      <div class="rij">
+        <span id="muziek-naam" class="naam"></span>
+        <span id="muziek-meta" class="meta"></span>
+        <button class="link" id="muziek-wissel" type="button">Ander nummer</button>
+      </div>
+      <canvas id="golf" height="64"></canvas>
+    </div>
+  </section>
+
+  <section class="card" id="stap-clips">
+    <h2><span class="num">2</span> Videofragmenten</h2>
+    <div class="drop" id="drop-clips" tabindex="0" role="button" aria-label="Kies videofragmenten">
+      <input type="file" id="in-clips" accept="video/*,.mov,.mp4,.m4v,.webm" multiple hidden>
+      <strong>Kies video's</strong> of sleep ze hierheen
+      <span class="hint">zoveel als je wilt; de app zoekt zelf de mooiste stukjes</span>
+    </div>
+    <div class="clips-kop" id="clips-kop" hidden>
+      <span id="clips-telling"></span>
+      <label>Volgorde
+        <select id="volgorde">
+          <option value="datum">Op datum</option>
+          <option value="naam">Op naam</option>
+          <option value="mix">Door elkaar</option>
+        </select>
+      </label>
+    </div>
+    <ul class="clips" id="clips"></ul>
+  </section>
+
+  <section class="card" id="stap-instellingen">
+    <h2><span class="num">3</span> Instellingen</h2>
+    <div class="grid">
+      <label class="veld breed">
+        <span>Lengte <output id="lengte-uit">3:00</output></span>
+        <input type="range" id="lengte" min="120" max="240" step="15" value="180">
+        <small id="lengte-noot"></small>
+      </label>
+      <fieldset class="veld breed">
+        <legend>Stijl</legend>
+        <div class="segment" id="stijl">
+          <label><input type="radio" name="stijl" value="rustig"><span>Rustig</span></label>
+          <label><input type="radio" name="stijl" value="gebalanceerd" checked><span>Gebalanceerd</span></label>
+          <label><input type="radio" name="stijl" value="dynamisch"><span>Dynamisch</span></label>
+        </div>
+      </fieldset>
+      <fieldset class="veld">
+        <legend>Formaat</legend>
+        <div class="segment" id="formaat">
+          <label><input type="radio" name="formaat" value="liggend" checked><span>Liggend 16:9</span></label>
+          <label><input type="radio" name="formaat" value="staand"><span>Staand 9:16</span></label>
+        </div>
+      </fieldset>
+      <fieldset class="veld">
+        <legend>Kwaliteit</legend>
+        <div class="segment" id="kwaliteit">
+          <label><input type="radio" name="kwaliteit" value="720"><span>720p</span></label>
+          <label><input type="radio" name="kwaliteit" value="1080" checked><span>1080p</span></label>
+        </div>
+      </fieldset>
+      <label class="veld">
+        <span>Titel aan het begin</span>
+        <input type="text" id="titel" maxlength="40" placeholder="bijv. Zomer in Costa Rica">
+      </label>
+      <label class="veld vink">
+        <input type="checkbox" id="kleur" checked>
+        <span>Kleuren iets opfrissen</span>
+      </label>
+    </div>
+    <div class="acties">
+      <button class="primair" id="maak" type="button" disabled>Film maken</button>
+      <span class="status" id="status"></span>
+    </div>
+  </section>
+
+  <section class="card" id="stap-film" hidden>
+    <h2><span class="num">4</span> Je film</h2>
+    <div class="scherm" id="scherm">
+      <canvas id="film"></canvas>
+      <button class="groot-play" id="groot-play" type="button" aria-label="Afspelen">▶</button>
+    </div>
+    <div class="bediening">
+      <button id="play" type="button" aria-label="Afspelen">▶</button>
+      <span class="tijd" id="tijd">0:00 / 0:00</span>
+      <button class="link" id="variant" type="button">Andere variant</button>
+    </div>
+    <canvas id="tijdlijn" height="56" aria-label="Tijdlijn, klik om te springen"></canvas>
+    <p class="samenvatting" id="samenvatting"></p>
+    <div class="acties">
+      <button class="primair" id="export" type="button">Opslaan als video</button>
+      <button id="export-stop" type="button" hidden>Stoppen</button>
+      <span class="status" id="export-status"></span>
+    </div>
+    <p class="hint">Opslaan speelt de film één keer in echte tijd af en neemt hem op. Laat dit tabblad open tot het klaar is; zichtbaar houden geeft de soepelste opname.</p>
+    <a id="download" class="download" hidden>Download</a>
+  </section>
+</main>
+
+<footer>
+  <p>Werkt zonder internet na het eerste bezoek. De code is open, de inhoud niet: je bestanden worden alleen in deze browser verwerkt en verdwijnen als je de pagina sluit.</p>
+</footer>
+</body>
+</html>

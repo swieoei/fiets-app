@@ -13,6 +13,18 @@ Bij een update: verhoog de cachenaam in `sw.js` (`fiets-app-v1` → `v2`).
 - Weergave kiezen in het tabblad Accu: Display (zwart kleurendisplay) of Neon (neonkleuren, lichtgevende meter). Lettertype Kanit, SIL Open Font License 1.1 (zie `fonts/OFL.txt`).
 - Weergave Lockscreen: grote cijfers en glazen ringen; achtergrond naar keuze (eigen foto blijft alleen op het toestel, in IndexedDB) of de standaard roze palmen. Lettertype Antonio, SIL Open Font License 1.1 (zie `fonts/OFL-Antonio.txt`).
 
+## Vakantiefilm (`vakantiefilm/`)
+
+Losse web-app op https://swieoei.github.io/fiets-app/vakantiefilm/ die van eigen muziek en videofragmenten een film op het ritme maakt (2 tot 4 minuten).
+
+- Alles gebeurt in de browser: muziek en video's worden niet geüpload (Content-Security-Policy staat geen verbindingen naar buiten toe). Alleen de code staat in deze repo.
+- Muziek: tempo, beats, eerste tel van de maat, energie en secties (`js/beats.js`).
+- Fragmenten: per moment scherpte, beweging, kleur, belichting en geluid; de app kiest zelf de mooiste stukjes (`js/clips.js`).
+- Draaiboek: knippen op de beat (kortere shots bij drukke muziek), overgangen (overvloeien, veeg, zoom, flits, via zwart), lichte zoom- en pulseffecten (`js/plan.js`).
+- Opslaan: de film wordt in echte tijd opgenomen als mp4 (of webm) (`js/render.js`).
+
+Bij een update: verhoog de cachenaam in `vakantiefilm/sw.js`.
+
 ## Android-app Scayo (meten op de achtergrond)
 
 In `android/` staat de Android-app Scayo (Kotlin, geen extra bibliotheken) die dezelfde pagina toont in een WebView en zelf meet, ook met het scherm uit of de app dicht:

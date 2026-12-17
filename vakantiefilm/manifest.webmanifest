@@ -1,0 +1,11 @@
+{
+  "name": "Vakantiefilm",
+  "short_name": "Vakantiefilm",
+  "description": "Maakt van je eigen video's en muziek een film op het ritme. Alles blijft op je apparaat.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14110f",
+  "theme_color": "#14110f",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
