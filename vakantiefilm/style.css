@@ -118,3 +118,10 @@ footer { max-width: 980px; margin: 0 auto; padding: 0 20px 40px; color: var(--za
 #film.staand { width: auto; height: 70vh; max-width: 100%; }
 .montage-balk { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--zacht); font-size: 14px; padding: 0 4px; }
 .montage-balk .fouttekst { color: var(--fout); }
+.gfoto { margin-top: 10px; color: var(--zacht); font-size: 14px; }
+.gfoto summary { cursor: pointer; color: var(--accent2); }
+.gfoto ol { margin: 8px 0 0; padding-left: 22px; }
+.gfoto a { color: var(--accent2); }
+.clips-melding { margin: 8px 0 0; color: var(--zacht); font-size: 14px; }
+.clips-melding:empty { display: none; }
+.clips-melding.fouttekst { color: var(--fout); }

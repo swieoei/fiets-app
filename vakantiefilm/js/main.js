@@ -3,6 +3,7 @@ import { analyseerClip, scoorClips } from './clips.js';
 import { maakPlan, ordenClips, tijd } from './plan.js';
 import { Speler } from './render.js';
 import * as opslag from './opslag.js';
+import { isVideo, isZip, videosUitZip, opnameDatum } from './invoer.js';
 
 const $ = (id) => document.getElementById(id);
 const ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -14,9 +15,11 @@ const st = {
   clips: [],
   plan: null,
   seed: (Math.random() * 1e9) | 0,
-  inst: Object.assign({ lengte: 180, stijl: 'gebalanceerd', formaat: 'liggend', kwaliteit: 1080, titel: '', kleur: true, volgorde: 'datum' }, JSON.parse(localStorage.getItem(INST_KEY) || '{}')),
+  inst: Object.assign({ lengte: 180, stijl: 'gebalanceerd', formaat: 'staand', vullen: true, kwaliteit: 1080, titel: '', kleur: true, volgorde: 'datum' }, JSON.parse(localStorage.getItem(INST_KEY) || '{}')),
 };
 let volgendId = 1;
+// sinds v3 is staand de standaard; een eerder bewaarde keuze voor liggend geldt eenmalig niet meer
+if (!localStorage.getItem('vakantiefilm-staand')) { st.inst.formaat = 'staand'; localStorage.setItem('vakantiefilm-staand', '1'); }
 
 // ---------- bewaren op dit apparaat ----------
 let magBewaren = false;   // pas na het terugzetten van de vorige montage
@@ -50,9 +53,9 @@ function schrijfMontage() {
   clearTimeout(bewaarTimer);
   bewaarTimer = null;
   inRij(() => opslag.bewaarMontage({
-    versie: 1, seed: st.seed, inst: { ...st.inst }, volgendId, film: !!st.plan || st.herstelFilm, muziek: !!st.muziek,
-    clips: st.clips.map(({ id, status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb }) =>
-      ({ id, status: status === 'bezig' ? 'wacht' : status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb })),
+    versie: 2, seed: st.seed, inst: { ...st.inst }, volgendId, film: !!st.plan || st.herstelFilm, muziek: !!st.muziek,
+    clips: st.clips.map(({ id, datum, status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb }) =>
+      ({ id, datum, status: status === 'bezig' ? 'wacht' : status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb })),
   })).catch(() => {});
 }
 function bewaar() {
@@ -72,6 +75,8 @@ function zetFormulier() {
   document.querySelector(`input[name=kwaliteit][value="${i.kwaliteit}"]`).checked = true;
   $('titel').value = i.titel;
   $('kleur').checked = i.kleur;
+  $('vullen').checked = i.vullen;
+  $('vullen-veld').hidden = i.formaat !== 'staand';
   $('volgorde').value = i.volgorde;
   toonLengte();
 }
@@ -83,6 +88,8 @@ function leesFormulier() {
   i.kwaliteit = +document.querySelector('input[name=kwaliteit]:checked').value;
   i.titel = $('titel').value;
   i.kleur = $('kleur').checked;
+  i.vullen = $('vullen').checked;
+  $('vullen-veld').hidden = i.formaat !== 'staand';
   i.volgorde = $('volgorde').value;
   localStorage.setItem(INST_KEY, JSON.stringify(i));
   bewaar();
@@ -111,17 +118,16 @@ function maakDrop(zone, input, verwerk) {
   zone.addEventListener('dragleave', () => zone.classList.remove('over'));
   zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); verwerk([...e.dataTransfer.files]); });
 }
-const isVideo = (f) => f.type.startsWith('video/') || /\.(mov|mp4|m4v|webm|mkv|3gp)$/i.test(f.name);
 const isAudio = (f) => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(f.name);
 
 maakDrop($('drop-muziek'), $('in-muziek'), (files) => {
   const f = files.find(isAudio);
   if (f) laadMuziek(f);
-  const v = files.filter(isVideo);
-  if (v.length) voegClipsToe(v);
+  const v = files.filter((x) => isVideo(x) || isZip(x));
+  if (v.length) neemClips(v);
 });
 maakDrop($('drop-clips'), $('in-clips'), (files) => {
-  voegClipsToe(files.filter(isVideo));
+  neemClips(files.filter((f) => !isAudio(f)));
   const a = files.find(isAudio);
   if (a && !st.muziek) laadMuziek(a);
 });
@@ -180,11 +186,39 @@ function tekenGolf() {
 }
 
 // ---------- clips ----------
-function voegClipsToe(files) {
+// losse video's en zips (Google Foto's) doorgeven, een voor een
+let invoerRij = Promise.resolve();
+function neemClips(bestanden) {
+  if (!bestanden.length) return;
+  invoerRij = invoerRij.then(async () => {
+    const files = [], fouten = [];
+    let over = 0;
+    $('clips-melding').classList.remove('fouttekst');
+    $('clips-melding').textContent = 'Bestanden openen...';
+    for (const f of bestanden) {
+      try {
+        if (isZip(f)) {
+          const v = await videosUitZip(f);
+          if (!v.length) fouten.push(`${f.name}: geen video's gevonden.`);
+          files.push(...v);
+        } else if (isVideo(f)) files.push(f);
+        else over++;
+      } catch (e) { fouten.push(`${f.name}: ${/^D(eze|it) /.test(e.message) ? e.message : 'openen lukte niet. Pak de zip uit en kies de video\'s los.'}`); }
+    }
+    const data = await Promise.all(files.map(opnameDatum));
+    if (files.length) voegClipsToe(files, data);
+    if (over) fouten.push(`${over} bestand${over === 1 ? '' : 'en'} overgeslagen: geen video.`);
+    $('clips-melding').textContent = fouten.join(' ');
+    $('clips-melding').classList.toggle('fouttekst', fouten.length > 0);
+  }).catch((e) => { console.warn('invoer', e); $('clips-melding').textContent = 'Toevoegen lukte niet. Probeer het opnieuw.'; });
+}
+
+function voegClipsToe(files, data) {
   const bekend = new Set(st.clips.map((c) => c.file.name + c.file.size));
-  for (const f of files) {
+  for (const [i, f] of files.entries()) {
     if (bekend.has(f.name + f.size)) continue;
-    const c = { id: volgendId++, file: f, url: URL.createObjectURL(f), status: 'wacht', voortgang: 0, gebruik: true, favoriet: false };
+    bekend.add(f.name + f.size);
+    const c = { id: volgendId++, file: f, datum: data[i], url: URL.createObjectURL(f), status: 'wacht', voortgang: 0, gebruik: true, favoriet: false };
     st.clips.push(c);
     bewaarFile(c.id, c);
   }
@@ -288,7 +322,7 @@ function werkClipBij(c) {
   if (c.thumb && !e.img.dataset.gezet) { e.img.style.backgroundImage = `url("${c.thumb}")`; e.img.dataset.gezet = '1'; }
   e.balk.hidden = c.status !== 'bezig' && c.status !== 'wacht';
   e.balk.firstChild.style.width = `${Math.round((c.voortgang || 0) * 100)}%`;
-  const datum = new Date(c.file.lastModified).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+  const datum = new Date(c.datum).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
   if (c.status === 'fout') { e.sub.textContent = c.fout; e.sub.className = 'fouttekst'; }
   else e.sub.textContent = c.status === 'ok' ? `${tijd(c.duur)} · ${datum} · ${c.w}×${c.h}${c.gebruikt ? ` · ${c.gebruikt}× in film` : ''}` : c.status === 'bezig' ? 'Mooiste momenten zoeken...' : 'Wacht op analyse';
   e.ster.textContent = c.favoriet ? '★' : '☆';
@@ -488,11 +522,11 @@ async function herstel() {
     if (!await opslag.claimTabblad()) return;
     m = await opslag.leesMontage();
     if (m) {
-      Object.assign(st.inst, m.inst);
+      Object.assign(st.inst, m.inst, m.versie < 2 ? { formaat: 'staand' } : {});
       st.seed = m.seed; volgendId = m.volgendId; st.herstelFilm = m.film;
       for (const c of m.clips) {
         const file = await opslag.leesBestand(c.id);
-        if (file) st.clips.push({ ...c, file, url: URL.createObjectURL(file), voortgang: 0 });
+        if (file) st.clips.push({ ...c, datum: c.datum ?? file.lastModified, file, url: URL.createObjectURL(file), voortgang: 0 });
       }
       if (m.muziek) muziek = await opslag.leesBestand('muziek');
       zetFormulier();

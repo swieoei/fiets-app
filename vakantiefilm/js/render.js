@@ -200,7 +200,7 @@ export class Speler {
     if (blur > 0.5) filters.push(`blur(${blur.toFixed(1)}px)`);
     cx.save();
     cx.globalAlpha = alpha;
-    const passend = Math.abs(Math.log(va / ca)) < 0.3;
+    const passend = (this.opties.formaat === 'staand' && this.opties.vullen && va > ca) || Math.abs(Math.log(va / ca)) < 0.3;
     if (!passend) {
       // achtergrond: zelfde beeld, groot en wazig, iets donkerder
       const k = this.klein, kc = this.kleinCx;

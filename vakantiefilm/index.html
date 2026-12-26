@@ -49,10 +49,19 @@
   <section class="card" id="stap-clips">
     <h2><span class="num">2</span> Videofragmenten</h2>
     <div class="drop" id="drop-clips" tabindex="0" role="button" aria-label="Kies videofragmenten">
-      <input type="file" id="in-clips" accept="video/*,.mov,.mp4,.m4v,.webm" multiple hidden>
+      <input type="file" id="in-clips" accept="video/*,.mov,.mp4,.m4v,.webm,.zip,application/zip,application/x-zip-compressed" multiple hidden>
       <strong>Kies video's</strong> of sleep ze hierheen
       <span class="hint">zoveel als je wilt; de app zoekt zelf de mooiste stukjes</span>
     </div>
+    <details class="gfoto">
+      <summary>Video's uit Google Foto's gebruiken</summary>
+      <ol>
+        <li>Open <a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer">Google Foto's</a> en selecteer je video's.</li>
+        <li>Kies rechtsboven ⋮ en dan Downloaden.</li>
+        <li>Sleep de download hierheen. Een zip hoef je niet uit te pakken.</li>
+      </ol>
+    </details>
+    <p class="clips-melding" id="clips-melding" role="status"></p>
     <div class="clips-kop" id="clips-kop" hidden>
       <span id="clips-telling"></span>
       <label>Volgorde
@@ -85,8 +94,8 @@
       <fieldset class="veld">
         <legend>Formaat</legend>
         <div class="segment" id="formaat">
-          <label><input type="radio" name="formaat" value="liggend" checked><span>Liggend 16:9</span></label>
-          <label><input type="radio" name="formaat" value="staand"><span>Staand 9:16</span></label>
+          <label><input type="radio" name="formaat" value="staand" checked><span>Staand 9:16 (mobiel)</span></label>
+          <label><input type="radio" name="formaat" value="liggend"><span>Liggend 16:9</span></label>
         </div>
       </fieldset>
       <fieldset class="veld">
@@ -103,6 +112,10 @@
       <label class="veld vink">
         <input type="checkbox" id="kleur" checked>
         <span>Kleuren iets opfrissen</span>
+      </label>
+      <label class="veld vink breed" id="vullen-veld">
+        <input type="checkbox" id="vullen" checked>
+        <span>Liggende video's schermvullend maken (de zijkanten vallen weg)</span>
       </label>
     </div>
     <div class="acties">

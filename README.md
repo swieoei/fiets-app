@@ -21,6 +21,7 @@ Losse web-app op https://swieoei.github.io/fiets-app/vakantiefilm/ die van eigen
 - Muziek: tempo, beats, eerste tel van de maat, energie en secties (`js/beats.js`).
 - Fragmenten: per moment scherpte, beweging, kleur, belichting en geluid; de app kiest zelf de mooiste stukjes (`js/clips.js`).
 - Draaiboek: knippen op de beat (kortere shots bij drukke muziek), overgangen (overvloeien, veeg, zoom, flits, via zwart), lichte zoom- en pulseffecten (`js/plan.js`).
+- Google Foto's: een gedownloade zip kan direct in de app; de volgorde gebruikt de opnamedatum uit de video (`js/invoer.js`). Geen directe koppeling, want Google staat videodownloads vanuit een webpagina niet toe zonder tussenserver.
 - Verder werken: muziek, video's, keuzes en montage blijven als kopie in de browser op het apparaat staan (IndexedDB, `js/opslag.js`) tot je "Nieuwe montage" kiest.
 - Opslaan: de film wordt in echte tijd opgenomen als mp4 (of webm) (`js/render.js`).
 

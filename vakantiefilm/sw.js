@@ -1,6 +1,6 @@
 // Offline gebruik. Muziek en video's komen hier nooit langs: die blijven als lokale blob in de pagina.
-const CACHE = 'vakantiefilm-v2';
-const FILES = ['./', './index.html', './style.css', './manifest.webmanifest', './icon.svg', './js/main.js', './js/beats.js', './js/clips.js', './js/plan.js', './js/render.js', './js/opslag.js'];
+const CACHE = 'vakantiefilm-v3';
+const FILES = ['./', './index.html', './style.css', './manifest.webmanifest', './icon.svg', './js/main.js', './js/beats.js', './js/clips.js', './js/plan.js', './js/render.js', './js/opslag.js', './js/invoer.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

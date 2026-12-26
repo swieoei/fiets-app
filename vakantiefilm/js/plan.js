@@ -29,7 +29,7 @@ export function ordenClips(clips, volgorde, seed) {
   else if (volgorde === 'mix') {
     const r = rng(seed ^ 0x9e3779b9);
     for (let i = lijst.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [lijst[i], lijst[j]] = [lijst[j], lijst[i]]; }
-  } else lijst.sort((a, b) => a.file.lastModified - b.file.lastModified || a.file.name.localeCompare(b.file.name, 'nl', { numeric: true }));
+  } else lijst.sort((a, b) => a.datum - b.datum || a.file.name.localeCompare(b.file.name, 'nl', { numeric: true }));
   return lijst;
 }
 
