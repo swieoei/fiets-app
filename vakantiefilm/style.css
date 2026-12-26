@@ -116,7 +116,8 @@ footer { max-width: 980px; margin: 0 auto; padding: 0 20px 40px; color: var(--za
   .knoppen { grid-column: 1 / -1; justify-content: flex-end; }
 }
 #film.staand { width: auto; height: 70vh; max-width: 100%; }
-.montage-balk { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--zacht); font-size: 14px; padding: 0 4px; }
+.montage-balk { position: sticky; top: 8px; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; color: var(--zacht); font-size: 14px; padding: 8px 12px; background: var(--kaart); border: 1px solid var(--rand); border-radius: 12px; }
+.montage-knoppen { display: flex; gap: 14px; align-items: center; }
 .montage-balk .fouttekst { color: var(--fout); }
 .gfoto { margin-top: 10px; color: var(--zacht); font-size: 14px; }
 .gfoto summary { cursor: pointer; color: var(--accent2); }
@@ -125,3 +126,5 @@ footer { max-width: 980px; margin: 0 auto; padding: 0 20px 40px; color: var(--za
 .clips-melding { margin: 8px 0 0; color: var(--zacht); font-size: 14px; }
 .clips-melding:empty { display: none; }
 .clips-melding.fouttekst { color: var(--fout); }
+.card { scroll-margin-top: 76px; }
+@media (max-width: 640px) { .montage-balk { position: static; } .card { scroll-margin-top: 8px; } }

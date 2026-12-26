@@ -36,8 +36,10 @@ export function ordenClips(clips, volgorde, seed) {
 export function maakPlan(muziek, alleClips, inst) {
   const r = rng(inst.seed);
   const clips = ordenClips(alleClips.filter((c) => c.ok && c.gebruik && c.duur >= 0.8), inst.volgorde, inst.seed);
-  if (!clips.length) throw new Error('Geen bruikbare fragmenten');
-  const bruikbaar = (c) => Math.max(0.5, c.duur - 2 * RAND);
+  if (!clips.length) throw new Error("Geen bruikbare video's of foto's");
+  const foto = (c) => c.soort === 'foto';
+  const fotoDuur = Math.min(4, Math.max(0.6, LENGTES[inst.stijl][1] * muziek.beatDuur));
+  const bruikbaar = (c) => foto(c) ? fotoDuur : Math.max(0.5, c.duur - 2 * RAND);
   const materiaal = clips.reduce((s, c) => s + bruikbaar(c), 0);
   const notities = [];
 
@@ -134,13 +136,13 @@ export function maakPlan(muziek, alleClips, inst) {
   const N = segs.length;
   const mediaan = segs.map((s) => s.nodig).sort((a, b) => a - b)[Math.floor(N / 2)];
   const gewicht = (c) => (c.topScore || 0.3) * Math.sqrt(Math.max(1, bruikbaar(c))) * (c.favoriet ? 1.8 : 1);
-  const cap = (c) => Math.max(1, Math.floor(bruikbaar(c) / (mediaan + 0.4)));
+  const cap = (c) => foto(c) ? 1 : Math.max(1, Math.floor(bruikbaar(c) / (mediaan + 0.4)));
   let gekozen = clips;
   if (N < clips.length) {
     const rang = clips.slice().sort((a, b) => (b.favoriet - a.favoriet) || (gewicht(b) - gewicht(a))).slice(0, N);
     const set = new Set(rang);
     gekozen = clips.filter((c) => set.has(c));
-    notities.push(`${clips.length - N} fragment${clips.length - N === 1 ? '' : 'en'} niet gebruikt (te weinig ruimte in de muziek)`);
+    notities.push(`${clips.length - N} beeld${clips.length - N === 1 ? '' : 'en'} niet gebruikt (te weinig ruimte in de muziek)`);
   }
   const aantal = new Map(gekozen.map((c) => [c, 1]));
   let rest = N - gekozen.length;
@@ -161,6 +163,14 @@ export function maakPlan(muziek, alleClips, inst) {
     const k = aantal.get(c);
     const mijn = segs.slice(si, si + k);
     si += k;
+    if (foto(c)) { // elke foto een keer: extra stukken worden een langer shot
+      const s = mijn[0], z = mijn[k - 1];
+      s.eind = z.eind; s.uit = z.uit; s.na = z.na;
+      s.snelheid = 1; s.bron = 0; s.clip = c;
+      s.nodig = s.eind - s.start + s.voor + s.na;
+      for (const x of mijn.slice(1)) x.weg = true;
+      continue;
+    }
     const L = Math.min(bruikbaar(c), mijn.map((s) => s.nodig).sort((a, b) => a - b)[Math.floor(k / 2)]);
     const bezet = [];
     const starts = [];
@@ -195,15 +205,18 @@ export function maakPlan(muziek, alleClips, inst) {
   }
 
   // 6. beeldeffecten: langzaam in- of uitzoomen, puls op sterke beats
-  for (const s of segs) {
+  const shots = segs.filter((s) => !s.weg);
+  for (const s of shots) {
     const z0 = 1.02 + r() * 0.04;
     const z1 = r() < 0.55 ? z0 + 0.05 + r() * 0.03 : Math.max(1, z0 - 0.04);
     const ang = r() * Math.PI * 2;
     s.kb = { z0, z1, dx: Math.cos(ang) * 0.015, dy: Math.sin(ang) * 0.012 };
+    // foto: over het bijgesneden deel schuiven, niet sneller dan prettig kijkt
+    if (foto(s.clip)) s.kb.schuif = (ang < Math.PI ? 1 : -1) * Math.min(0.6, 0.13 * (s.eind - s.start));
   }
   const pulsen = inst.stijl === 'rustig' ? [] : beats.filter((t, i) => t < eind - 2 && energie[i] > (inst.stijl === 'dynamisch' ? 0.6 : 0.78) && (inst.stijl === 'dynamisch' || isTel1[i]));
 
-  return { segs, eind, uitfade, pulsen, notities, aantalClips: gekozen.length };
+  return { segs: shots, eind, uitfade, pulsen, notities, aantalClips: gekozen.length };
 }
 
 export function tijd(s) {

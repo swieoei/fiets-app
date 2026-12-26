@@ -1,9 +1,9 @@
 import { analyseerMuziek } from './beats.js';
-import { analyseerClip, scoorClips } from './clips.js';
+import { analyseerClip, analyseerFoto, scoorClips } from './clips.js';
 import { maakPlan, ordenClips, tijd } from './plan.js';
 import { Speler } from './render.js';
 import * as opslag from './opslag.js';
-import { isVideo, isZip, videosUitZip, opnameDatum } from './invoer.js';
+import { isVideo, isFoto, isZip, beeldUitZip, opnameDatum } from './invoer.js';
 
 const $ = (id) => document.getElementById(id);
 const ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -25,6 +25,8 @@ if (!localStorage.getItem('vakantiefilm-staand')) { st.inst.formaat = 'staand'; 
 let magBewaren = false;   // pas na het terugzetten van de vorige montage
 let bewaarTimer;
 let bezigBewaren = 0;
+let bewaardOm = '';
+let montageFout = false;
 let bewaarRij = Promise.resolve();
 function toonBewaard() {
   const mist = [st.muziek, ...st.clips].filter((x) => x?.bewaarFout).length;
@@ -32,8 +34,10 @@ function toonBewaard() {
   $('montage-status').classList.toggle('fouttekst', !magBewaren || mist > 0);
   $('montage-status').textContent = !magBewaren ? 'Deze montage wordt niet bewaard (is de app al open in een ander tabblad?).'
     : mist ? `${mist} bestand${mist === 1 ? '' : 'en'} niet bewaard: waarschijnlijk te weinig schijfruimte.`
+    : montageFout && !bezigBewaren ? 'Bewaren lukte niet. Probeer het opnieuw.'
     : bezigBewaren ? 'Bewaren op dit apparaat... laat de pagina nog even open.'
-    : 'Bewaard op dit apparaat. Je kunt later verder.';
+    : `Bewaard op dit apparaat${bewaardOm ? ` om ${bewaardOm}` : ''}. Je kunt later verder.`;
+  for (const b of document.querySelectorAll('.bewaar-knop')) b.disabled = !magBewaren || bezigBewaren > 0;
 }
 function inRij(taak) {
   bezigBewaren++;
@@ -52,17 +56,32 @@ function bewaarFile(sleutel, item) {
 function schrijfMontage() {
   clearTimeout(bewaarTimer);
   bewaarTimer = null;
-  inRij(() => opslag.bewaarMontage({
+  inRij(async () => { montageFout = true; await opslag.bewaarMontage({
     versie: 2, seed: st.seed, inst: { ...st.inst }, volgendId, film: !!st.plan || st.herstelFilm, muziek: !!st.muziek,
-    clips: st.clips.map(({ id, datum, status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb }) =>
-      ({ id, datum, status: status === 'bezig' ? 'wacht' : status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb })),
-  })).catch(() => {});
+    clips: st.clips.map(({ id, soort, datum, status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb }) =>
+      ({ id, soort, datum, status: status === 'bezig' ? 'wacht' : status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb })),
+  }); montageFout = false; bewaardOm = new Date().toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }); }).catch(() => {});
 }
 function bewaar() {
   if (!magBewaren) return;
   clearTimeout(bewaarTimer);
   bewaarTimer = setTimeout(schrijfMontage, 300);
 }
+// knop: alles nu wegschrijven, ook bestanden die eerder niet lukten
+async function bewaarNu() {
+  if (!magBewaren) return;
+  for (const [sleutel, x] of [['muziek', st.muziek], ...st.clips.map((c) => [c.id, c])]) {
+    if (x?.bewaarFout) { x.bewaarFout = false; bewaarFile(sleutel, x); }
+  }
+  schrijfMontage();
+  await bewaarRij;
+  const goed = !montageFout && ![st.muziek, ...st.clips].some((x) => x?.bewaarFout);
+  for (const b of document.querySelectorAll('.bewaar-knop')) {
+    b.textContent = goed ? 'Bewaard ✓' : 'Niet bewaard';
+    setTimeout(() => { b.textContent = 'Montage bewaren'; }, 2500);
+  }
+}
+for (const b of document.querySelectorAll('.bewaar-knop')) b.addEventListener('click', bewaarNu);
 document.addEventListener('visibilitychange', () => { if (document.hidden && bewaarTimer) schrijfMontage(); });
 window.addEventListener('beforeunload', (e) => { if (bezigBewaren || opnemen) e.preventDefault(); });
 
@@ -123,7 +142,7 @@ const isAudio = (f) => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|wav|flac|o
 maakDrop($('drop-muziek'), $('in-muziek'), (files) => {
   const f = files.find(isAudio);
   if (f) laadMuziek(f);
-  const v = files.filter((x) => isVideo(x) || isZip(x));
+  const v = files.filter((x) => isVideo(x) || isFoto(x) || isZip(x));
   if (v.length) neemClips(v);
 });
 maakDrop($('drop-clips'), $('in-clips'), (files) => {
@@ -198,16 +217,16 @@ function neemClips(bestanden) {
     for (const f of bestanden) {
       try {
         if (isZip(f)) {
-          const v = await videosUitZip(f);
-          if (!v.length) fouten.push(`${f.name}: geen video's gevonden.`);
+          const v = await beeldUitZip(f);
+          if (!v.length) fouten.push(`${f.name}: geen video's of foto's gevonden.`);
           files.push(...v);
-        } else if (isVideo(f)) files.push(f);
+        } else if (isVideo(f) || isFoto(f)) files.push(f);
         else over++;
-      } catch (e) { fouten.push(`${f.name}: ${/^D(eze|it) /.test(e.message) ? e.message : 'openen lukte niet. Pak de zip uit en kies de video\'s los.'}`); }
+      } catch (e) { fouten.push(`${f.name}: ${/^D(eze|it) /.test(e.message) ? e.message : 'openen lukte niet. Pak de zip uit en kies de bestanden los.'}`); }
     }
     const data = await Promise.all(files.map(opnameDatum));
     if (files.length) voegClipsToe(files, data);
-    if (over) fouten.push(`${over} bestand${over === 1 ? '' : 'en'} overgeslagen: geen video.`);
+    if (over) fouten.push(`${over} bestand${over === 1 ? '' : 'en'} overgeslagen: geen video of foto.`);
     $('clips-melding').textContent = fouten.join(' ');
     $('clips-melding').classList.toggle('fouttekst', fouten.length > 0);
   }).catch((e) => { console.warn('invoer', e); $('clips-melding').textContent = 'Toevoegen lukte niet. Probeer het opnieuw.'; });
@@ -218,7 +237,7 @@ function voegClipsToe(files, data) {
   for (const [i, f] of files.entries()) {
     if (bekend.has(f.name + f.size)) continue;
     bekend.add(f.name + f.size);
-    const c = { id: volgendId++, file: f, datum: data[i], url: URL.createObjectURL(f), status: 'wacht', voortgang: 0, gebruik: true, favoriet: false };
+    const c = { id: volgendId++, soort: isFoto(f) ? 'foto' : 'video', file: f, datum: data[i], url: URL.createObjectURL(f), status: 'wacht', voortgang: 0, gebruik: true, favoriet: false };
     st.clips.push(c);
     bewaarFile(c.id, c);
   }
@@ -238,12 +257,13 @@ async function analyseerWachtrij() {
     c.status = 'bezig';
     werkClipBij(c);
     try {
-      await analyseerClip(c, (p) => { c.voortgang = p; werkClipBij(c); });
+      if (c.soort === 'foto') await analyseerFoto(c);
+      else await analyseerClip(c, (p) => { c.voortgang = p; werkClipBij(c); });
       c.status = 'ok';
     } catch (e) {
       console.warn(c.file.name, e);
       c.status = 'fout';
-      c.fout = /niet openen/.test(e.message) ? 'Dit videoformaat kan deze browser niet afspelen.' : 'Kon deze video niet lezen.';
+      c.fout = c.soort === 'foto' ? 'Deze browser kan deze foto niet tonen. Zet een HEIC-foto eerst om naar JPG.' : /niet openen/.test(e.message) ? 'Dit videoformaat kan deze browser niet afspelen.' : 'Kon deze video niet lezen.';
     }
     werkKnoppenBij();
     scoorClips(st.clips);
@@ -267,8 +287,12 @@ function tekenClips() {
   for (const c of st.clips) werkClipBij(c);
   $('clips-kop').hidden = !st.clips.length;
   const ok = st.clips.filter((c) => c.status === 'ok');
-  const tot = ok.reduce((s, c) => s + c.duur, 0);
-  $('clips-telling').textContent = `${st.clips.length} fragment${st.clips.length === 1 ? '' : 'en'}${ok.length ? `, samen ${tijd(tot)}` : ''}`;
+  const fotos = st.clips.filter((c) => c.soort === 'foto').length, videos = st.clips.length - fotos;
+  const tot = ok.reduce((s, c) => s + (c.soort === 'foto' ? 0 : c.duur), 0);
+  const deel = [];
+  if (videos) deel.push(`${videos} video${videos === 1 ? '' : "'s"}${tot ? ` (${tijd(tot)})` : ''}`);
+  if (fotos) deel.push(`${fotos} foto${fotos === 1 ? '' : "'s"}`);
+  $('clips-telling').textContent = deel.join(' en ');
 }
 
 function maakClipItem(c) {
@@ -324,12 +348,12 @@ function werkClipBij(c) {
   e.balk.firstChild.style.width = `${Math.round((c.voortgang || 0) * 100)}%`;
   const datum = new Date(c.datum).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
   if (c.status === 'fout') { e.sub.textContent = c.fout; e.sub.className = 'fouttekst'; }
-  else e.sub.textContent = c.status === 'ok' ? `${tijd(c.duur)} · ${datum} · ${c.w}×${c.h}${c.gebruikt ? ` · ${c.gebruikt}× in film` : ''}` : c.status === 'bezig' ? 'Mooiste momenten zoeken...' : 'Wacht op analyse';
+  else e.sub.textContent = c.status === 'ok' ? `${c.soort === 'foto' ? 'Foto' : tijd(c.duur)} · ${datum} · ${c.w}×${c.h}${c.gebruikt ? ` · ${c.gebruikt}× in film` : ''}` : c.status === 'bezig' ? 'Mooiste momenten zoeken...' : 'Wacht op analyse';
   e.ster.textContent = c.favoriet ? '★' : '☆';
   e.ster.setAttribute('aria-pressed', c.favoriet);
   e.aan.textContent = c.gebruik ? '✓' : '○';
   e.aan.setAttribute('aria-pressed', c.gebruik);
-  e.spark.hidden = c.status !== 'ok';
+  e.spark.hidden = c.status !== 'ok' || c.soort === 'foto';
   if (c.status === 'ok' && c.samples?.[0]?.score != null) tekenSpark(c);
 }
 
@@ -358,7 +382,7 @@ function werkKnoppenBij() {
   const klaar = st.muziek?.analyse && st.clips.some((c) => c.status === 'ok' && c.gebruik);
   $('maak').disabled = !klaar || bezigMetAnalyse;
   const wachten = st.clips.filter((c) => c.status === 'wacht' || c.status === 'bezig').length;
-  $('status').textContent = bezigMetAnalyse ? `Fragmenten analyseren, nog ${wachten}...` : !st.muziek ? 'Kies eerst een nummer.' : !st.clips.length ? 'Voeg video\'s toe.' : '';
+  $('status').textContent = bezigMetAnalyse ? `Fragmenten analyseren, nog ${wachten}...` : !st.muziek ? 'Kies eerst een nummer.' : !st.clips.length ? 'Voeg video\'s of foto\'s toe.' : '';
   tekenClips();
 }
 
@@ -386,7 +410,7 @@ function bouwFilm() {
   for (const s of st.plan.segs) if (s.in.type !== 'begin') typen[s.in.type] = (typen[s.in.type] || 0) + 1;
   const namen = { knip: 'harde knip op de beat', vervaag: 'overvloeien', veeg: 'veeg', zoom: 'zoom', flits: 'flits', dip: 'via zwart' };
   const overg = Object.entries(typen).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n}× ${namen[k]}`).join(', ');
-  $('samenvatting').textContent = `${tijd(st.plan.eind)} lang, ${st.plan.segs.length} shots uit ${st.plan.aantalClips} fragmenten. Overgangen: ${overg}.` + (st.plan.notities.length ? ` Let op: ${st.plan.notities.join('; ')}.` : '');
+  $('samenvatting').textContent = `${tijd(st.plan.eind)} lang, ${st.plan.segs.length} shots uit ${st.plan.aantalClips} beelden. Overgangen: ${overg}.` + (st.plan.notities.length ? ` Let op: ${st.plan.notities.join('; ')}.` : '');
   $('status').textContent = '';
   for (const c of st.clips) werkClipBij(c);
   tekenTijdlijn(0);

@@ -1,5 +1,5 @@
 // Speelt het draaiboek af op een canvas (voorvertoning) en neemt het op (opslaan). Alles lokaal.
-import { zoekNaar } from './clips.js';
+import { zoekNaar, laadFoto } from './clips.js';
 
 const POOL = 6;     // video-elementen die om de beurt gebruikt worden
 const VOORUIT = 4;  // zoveel segmenten vooruit klaarzetten
@@ -64,6 +64,16 @@ export class Speler {
     el._tok = tok; el._bezig = true;
     el._klaar = (async () => {
       try {
+        if (s.clip.soort === 'foto') {
+          if (el._fotoClip === s.clip && el._foto) return;
+          el._foto?.close();
+          el._foto = null; el._fotoClip = s.clip;
+          const b = await laadFoto(s.clip.file);
+          if (el._tok === tok) el._foto = b; else b.close();
+          return;
+        }
+        el._foto?.close();
+        el._foto = null; el._fotoClip = null;
         if (el._clip !== s.clip) {
           el._clip = s.clip;
           el.src = s.clip.url;
@@ -178,6 +188,7 @@ export class Speler {
     for (const j of actief) {
       const el = this.el(j), s = segs[j];
       if (el._seg !== j) { this.zetKlaar(j, t); continue; }
+      if (s.clip.soort === 'foto') continue;
       const [vs] = this.zichtbaar(s);
       const verwacht = s.bron + (t - vs) * s.snelheid;
       if (el.paused && !el._bezig && !el.seeking && verwacht < s.clip.duur - 0.05) el.play().catch(() => {});
@@ -189,9 +200,10 @@ export class Speler {
     }
   }
 
-  tekenVideo(el, z, dx, dy, alpha, blur) {
-    const vw = el.videoWidth, vh = el.videoHeight;
-    if (!vw || el.readyState < 2) return;
+  tekenBeeld(el, z, dx, dy, alpha, blur, schuif = 0) {
+    if (!el || el.readyState < 2) return;
+    const vw = el.videoWidth ?? el.width, vh = el.videoHeight ?? el.height;
+    if (!vw) return;
     const { cx, cv } = this;
     const W = cv.width, H = cv.height;
     const va = vw / vh, ca = W / H;
@@ -213,7 +225,8 @@ export class Speler {
     }
     cx.filter = filters.length ? filters.join(' ') : 'none';
     const s = (passend ? Math.max(W / vw, H / vh) : Math.min(W / vw, H / vh) * 0.98) * z;
-    cx.translate(W / 2 + dx * W, H / 2 + dy * H);
+    const overX = passend ? Math.max(0, vw * s - W) : 0, overY = passend ? Math.max(0, vh * s - H) : 0;
+    cx.translate(W / 2 + dx * W + schuif * overX, H / 2 + dy * H + schuif * overY);
     cx.drawImage(el, -vw * s / 2, -vh * s / 2, vw * s, vh * s);
     cx.restore();
   }
@@ -252,7 +265,7 @@ export class Speler {
         if (s.uit.type === 'veeg') { dx -= ease(q) * 1.05; blur = Math.sin(Math.PI * q) * 14; }
         if (s.uit.type === 'zoom') { z *= 1 + 0.35 * ease(q); blur = q * 6; }
       }
-      this.tekenVideo(el, z * (1 + puls), dx, dy, alpha, blur);
+      this.tekenBeeld(s.clip.soort === 'foto' ? el._foto : el, z * (1 + puls), dx, dy, alpha, blur, (s.kb.schuif || 0) * (p - 0.5));
     }
 
     // flits en dip rond het knippunt

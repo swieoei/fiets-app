@@ -27,7 +27,10 @@
 <main>
   <div class="montage-balk" id="montage-balk" hidden>
     <span id="montage-status" role="status"></span>
-    <button class="link" id="nieuw" type="button">Nieuwe montage</button>
+    <span class="montage-knoppen">
+      <button class="bewaar-knop" type="button">Montage bewaren</button>
+      <button class="link" id="nieuw" type="button">Nieuwe montage</button>
+    </span>
   </div>
   <section class="card" id="stap-muziek">
     <h2><span class="num">1</span> Muziek</h2>
@@ -47,16 +50,16 @@
   </section>
 
   <section class="card" id="stap-clips">
-    <h2><span class="num">2</span> Videofragmenten</h2>
-    <div class="drop" id="drop-clips" tabindex="0" role="button" aria-label="Kies videofragmenten">
-      <input type="file" id="in-clips" accept="video/*,.mov,.mp4,.m4v,.webm,.zip,application/zip,application/x-zip-compressed" multiple hidden>
-      <strong>Kies video's</strong> of sleep ze hierheen
+    <h2><span class="num">2</span> Video's en foto's</h2>
+    <div class="drop" id="drop-clips" tabindex="0" role="button" aria-label="Kies video's en foto's">
+      <input type="file" id="in-clips" accept="video/*,image/*,.mov,.mp4,.m4v,.webm,.zip,application/zip,application/x-zip-compressed" multiple hidden>
+      <strong>Kies video's en foto's</strong> of sleep ze hierheen
       <span class="hint">zoveel als je wilt; de app zoekt zelf de mooiste stukjes</span>
     </div>
     <details class="gfoto">
-      <summary>Video's uit Google Foto's gebruiken</summary>
+      <summary>Beelden uit Google Foto's gebruiken</summary>
       <ol>
-        <li>Open <a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer">Google Foto's</a> en selecteer je video's.</li>
+        <li>Open <a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer">Google Foto's</a> en selecteer je video's en foto's.</li>
         <li>Kies rechtsboven ⋮ en dan Downloaden.</li>
         <li>Sleep de download hierheen. Een zip hoef je niet uit te pakken.</li>
       </ol>
@@ -115,7 +118,7 @@
       </label>
       <label class="veld vink breed" id="vullen-veld">
         <input type="checkbox" id="vullen" checked>
-        <span>Liggende video's schermvullend maken (de zijkanten vallen weg)</span>
+        <span>Liggende beelden schermvullend maken (de zijkanten vallen weg)</span>
       </label>
     </div>
     <div class="acties">
@@ -139,10 +142,11 @@
     <p class="samenvatting" id="samenvatting"></p>
     <div class="acties">
       <button class="primair" id="export" type="button">Opslaan als video</button>
+      <button class="bewaar-knop" type="button">Montage bewaren</button>
       <button id="export-stop" type="button" hidden>Stoppen</button>
       <span class="status" id="export-status"></span>
     </div>
-    <p class="hint">Opslaan speelt de film één keer in echte tijd af en neemt hem op. Laat dit tabblad open tot het klaar is; zichtbaar houden geeft de soepelste opname.</p>
+    <p class="hint"><strong>Montage bewaren</strong>: later verder werken op dit apparaat. <strong>Opslaan als video</strong>: de film als bestand; dat speelt de film één keer in echte tijd af en neemt hem op. Laat dit tabblad open tot het klaar is; zichtbaar houden geeft de soepelste opname.</p>
     <a id="download" class="download" hidden>Download</a>
   </section>
 </main>

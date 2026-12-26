@@ -30,6 +30,68 @@ async function geluidVan(file) {
   }
 }
 
+// beeldmetingen op een klein canvas
+function meet(cx, H) {
+  const Y = new Float32Array(W * H);
+  const d = cx.getImageData(0, 0, W, H).data;
+  let sy = 0, sy2 = 0, srg = 0, srg2 = 0, syb = 0, syb2 = 0;
+  for (let i = 0, p = 0; i < W * H; i++, p += 4) {
+    const r = d[p], g = d[p + 1], b = d[p + 2];
+    const y = 0.299 * r + 0.587 * g + 0.114 * b;
+    Y[i] = y; sy += y; sy2 += y * y;
+    const rg = r - g, yb = 0.5 * (r + g) - b;
+    srg += rg; srg2 += rg * rg; syb += yb; syb2 += yb * yb;
+  }
+  const n0 = W * H;
+  const licht = sy / n0;
+  const contrast = Math.sqrt(Math.max(0, sy2 / n0 - licht * licht));
+  const mrg = srg / n0, myb = syb / n0;
+  const kleur = Math.sqrt(Math.max(0, srg2 / n0 - mrg * mrg) + Math.max(0, syb2 / n0 - myb * myb)) + 0.3 * Math.hypot(mrg, myb);
+  let grad = 0;
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+    const i = y * W + x;
+    grad += Math.abs(Y[i + 1] - Y[i]) + Math.abs(Y[i + W] - Y[i]);
+  }
+  const scherp = grad / ((W - 1) * (H - 1));
+  return { Y, licht, contrast, kleur, scherp };
+}
+
+function maakThumb(bron, w, h) {
+  const th = document.createElement('canvas');
+  th.width = 224; th.height = 126;
+  const sc = Math.max(th.width / w, th.height / h);
+  th.getContext('2d').drawImage(bron, (th.width - w * sc) / 2, (th.height - h * sc) / 2, w * sc, h * sc);
+  return th.toDataURL('image/jpeg', 0.75);
+}
+
+// Foto op werkformaat (rechtop volgens EXIF), klein genoeg voor telefoons.
+export async function laadFoto(file, max = 2560) {
+  const vol = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const k = max / Math.max(vol.width, vol.height);
+  if (k >= 1) return vol;
+  try {
+    return await createImageBitmap(vol, { resizeWidth: Math.round(vol.width * k), resizeHeight: Math.round(vol.height * k), resizeQuality: 'high' });
+  } finally { vol.close(); }
+}
+
+export async function analyseerFoto(clip) {
+  let b;
+  try { b = await laadFoto(clip.file); } catch { throw new Error('Deze browser kan deze foto niet openen'); }
+  try {
+    clip.w = b.width; clip.h = b.height; clip.duur = 3; clip.stap = 1;
+    const H = Math.max(16, Math.round(W * b.height / b.width));
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d', { willReadFrequently: true });
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(b, 0, 0, W, H);
+    const { Y, ...maat } = meet(cx, H);
+    clip.samples = [{ t: 1.5, ...maat, beweging: 0 }];
+    clip.thumb = maakThumb(b, b.width, b.height);
+    clip.ok = true;
+  } finally { b.close(); }
+}
+
 export async function analyseerClip(clip, voortgang = () => {}) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -46,37 +108,18 @@ export async function analyseerClip(clip, voortgang = () => {}) {
     const stap = Math.max(0.25, clip.duur / 240);
     const samples = [];
     let vorige = null;
-    const Y = new Float32Array(W * H);
     const totaal = Math.max(1, Math.floor((clip.duur - 0.05) / stap));
     let n = 0;
     for (let t = Math.min(0.1, clip.duur / 2); t < clip.duur - 0.05; t += stap) {
       await zoekNaar(v, t);
       cx.drawImage(v, 0, 0, W, H);
-      const d = cx.getImageData(0, 0, W, H).data;
-      let sy = 0, sy2 = 0, srg = 0, srg2 = 0, syb = 0, syb2 = 0;
-      for (let i = 0, p = 0; i < W * H; i++, p += 4) {
-        const r = d[p], g = d[p + 1], b = d[p + 2];
-        const y = 0.299 * r + 0.587 * g + 0.114 * b;
-        Y[i] = y; sy += y; sy2 += y * y;
-        const rg = r - g, yb = 0.5 * (r + g) - b;
-        srg += rg; srg2 += rg * rg; syb += yb; syb2 += yb * yb;
-      }
+      const { Y, ...maat } = meet(cx, H);
       const n0 = W * H;
-      const licht = sy / n0;
-      const contrast = Math.sqrt(Math.max(0, sy2 / n0 - licht * licht));
-      const mrg = srg / n0, myb = syb / n0;
-      const kleur = Math.sqrt(Math.max(0, srg2 / n0 - mrg * mrg) + Math.max(0, syb2 / n0 - myb * myb)) + 0.3 * Math.hypot(mrg, myb);
-      let grad = 0;
-      for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
-        const i = y * W + x;
-        grad += Math.abs(Y[i + 1] - Y[i]) + Math.abs(Y[i + W] - Y[i]);
-      }
-      const scherp = grad / ((W - 1) * (H - 1));
       let beweging = 0;
       if (vorige) { for (let i = 0; i < n0; i++) beweging += Math.abs(Y[i] - vorige[i]); beweging /= n0; }
       vorige = vorige || new Float32Array(n0);
       vorige.set(Y);
-      samples.push({ t, licht, contrast, kleur, scherp, beweging });
+      samples.push({ t, ...maat, beweging });
       if ((++n & 7) === 0) voortgang(0.85 * n / totaal);
     }
     if (samples.length > 1) samples[0].beweging = samples[1].beweging;
@@ -102,12 +145,7 @@ export async function analyseerClip(clip, voortgang = () => {}) {
       if (sc > bs) { bs = sc; beste = s; }
     }
     await zoekNaar(v, beste.t);
-    const th = document.createElement('canvas');
-    th.width = 224; th.height = 126;
-    const tx = th.getContext('2d');
-    const sc = Math.max(th.width / clip.w, th.height / clip.h);
-    tx.drawImage(v, (th.width - clip.w * sc) / 2, (th.height - clip.h * sc) / 2, clip.w * sc, clip.h * sc);
-    clip.thumb = th.toDataURL('image/jpeg', 0.75);
+    clip.thumb = maakThumb(v, clip.w, clip.h);
     voortgang(1);
     clip.ok = true;
   } finally {
@@ -128,7 +166,7 @@ export function scoorClips(clips) {
   if (!alle.length) return;
   const grenzen = {};
   for (const k of ['scherp', 'kleur', 'contrast', 'beweging']) {
-    const w = alle.map((s) => s[k]);
+    const w = (k === 'beweging' ? ok.filter((c) => c.soort !== 'foto').flatMap((c) => c.samples) : alle).map((s) => s[k]);
     grenzen[k] = [pct(w, 0.1), pct(w, 0.9)];
   }
   const n = (k, v) => Math.max(0, Math.min(1, (v - grenzen[k][0]) / Math.max(1e-9, grenzen[k][1] - grenzen[k][0])));
@@ -139,6 +177,7 @@ export function scoorClips(clips) {
       const scherp = n('scherp', s.scherp), kleur = n('kleur', s.kleur), contrast = n('contrast', s.contrast), m = n('beweging', s.beweging);
       let beweeg = m < 0.5 ? 0.4 + 1.2 * m : 1 - (m - 0.5) * 0.9;
       if (m > 0.8 && scherp < 0.3) beweeg *= 0.6; // schokkerig
+      if (c.soort === 'foto') beweeg = 0.6; // neutraal: een foto beweegt niet
       let geluid = 0.5;
       if (med > 0 && s.geluid != null) geluid = Math.max(0, Math.min(1, 0.5 + 0.35 * Math.log2(Math.max(1e-4, s.geluid) / med)));
       let licht = 1 - ((s.licht - 125) / 140) ** 2 * 0.5;
