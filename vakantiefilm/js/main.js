@@ -2,6 +2,7 @@ import { analyseerMuziek } from './beats.js';
 import { analyseerClip, scoorClips } from './clips.js';
 import { maakPlan, ordenClips, tijd } from './plan.js';
 import { Speler } from './render.js';
+import * as opslag from './opslag.js';
 
 const $ = (id) => document.getElementById(id);
 const ac = new (window.AudioContext || window.webkitAudioContext)();
@@ -16,6 +17,51 @@ const st = {
   inst: Object.assign({ lengte: 180, stijl: 'gebalanceerd', formaat: 'liggend', kwaliteit: 1080, titel: '', kleur: true, volgorde: 'datum' }, JSON.parse(localStorage.getItem(INST_KEY) || '{}')),
 };
 let volgendId = 1;
+
+// ---------- bewaren op dit apparaat ----------
+let magBewaren = false;   // pas na het terugzetten van de vorige montage
+let bewaarTimer;
+let bezigBewaren = 0;
+let bewaarRij = Promise.resolve();
+function toonBewaard() {
+  const mist = [st.muziek, ...st.clips].filter((x) => x?.bewaarFout).length;
+  $('montage-balk').hidden = !st.muziek && !st.clips.length;
+  $('montage-status').classList.toggle('fouttekst', !magBewaren || mist > 0);
+  $('montage-status').textContent = !magBewaren ? 'Deze montage wordt niet bewaard (is de app al open in een ander tabblad?).'
+    : mist ? `${mist} bestand${mist === 1 ? '' : 'en'} niet bewaard: waarschijnlijk te weinig schijfruimte.`
+    : bezigBewaren ? 'Bewaren op dit apparaat... laat de pagina nog even open.'
+    : 'Bewaard op dit apparaat. Je kunt later verder.';
+}
+function inRij(taak) {
+  bezigBewaren++;
+  toonBewaard();
+  const p = bewaarRij.then(taak);
+  bewaarRij = p.catch((e) => { console.warn('bewaren', e); }).finally(() => { bezigBewaren--; toonBewaard(); });
+  return p;
+}
+function bewaarFile(sleutel, item) {
+  if (!magBewaren) return toonBewaard();
+  inRij(async () => {
+    if (item !== st.muziek && !st.clips.includes(item)) return; // intussen verwijderd
+    try { await opslag.bewaarBestand(sleutel, item.file); } catch (e) { item.bewaarFout = true; throw e; }
+  }).catch(() => {});
+}
+function schrijfMontage() {
+  clearTimeout(bewaarTimer);
+  bewaarTimer = null;
+  inRij(() => opslag.bewaarMontage({
+    versie: 1, seed: st.seed, inst: { ...st.inst }, volgendId, film: !!st.plan || st.herstelFilm, muziek: !!st.muziek,
+    clips: st.clips.map(({ id, status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb }) =>
+      ({ id, status: status === 'bezig' ? 'wacht' : status, fout, gebruik, favoriet, ok, duur, w, h, stap, samples, thumb })),
+  })).catch(() => {});
+}
+function bewaar() {
+  if (!magBewaren) return;
+  clearTimeout(bewaarTimer);
+  bewaarTimer = setTimeout(schrijfMontage, 300);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && bewaarTimer) schrijfMontage(); });
+window.addEventListener('beforeunload', (e) => { if (bezigBewaren || opnemen) e.preventDefault(); });
 
 // ---------- instellingen ----------
 function zetFormulier() {
@@ -39,6 +85,7 @@ function leesFormulier() {
   i.kleur = $('kleur').checked;
   i.volgorde = $('volgorde').value;
   localStorage.setItem(INST_KEY, JSON.stringify(i));
+  bewaar();
 }
 function toonLengte() {
   $('lengte-uit').textContent = tijd(+$('lengte').value);
@@ -81,9 +128,10 @@ maakDrop($('drop-clips'), $('in-clips'), (files) => {
 $('muziek-wissel').addEventListener('click', () => $('in-muziek').click());
 
 // ---------- muziek ----------
-async function laadMuziek(file) {
+async function laadMuziek(file, uitOpslag = false) {
   speler.stop();
   st.muziek = { file, analyse: null };
+  if (!uitOpslag) { bewaarFile('muziek', st.muziek); bewaar(); }
   $('drop-muziek').hidden = true;
   $('muziek-info').hidden = false;
   $('muziek-naam').textContent = file.name.replace(/\.[^.]+$/, '');
@@ -136,8 +184,12 @@ function voegClipsToe(files) {
   const bekend = new Set(st.clips.map((c) => c.file.name + c.file.size));
   for (const f of files) {
     if (bekend.has(f.name + f.size)) continue;
-    st.clips.push({ id: volgendId++, file: f, url: URL.createObjectURL(f), status: 'wacht', voortgang: 0, gebruik: true, favoriet: false });
+    const c = { id: volgendId++, file: f, url: URL.createObjectURL(f), status: 'wacht', voortgang: 0, gebruik: true, favoriet: false };
+    st.clips.push(c);
+    bewaarFile(c.id, c);
   }
+  if (files.length && magBewaren) navigator.storage?.persist?.().catch(() => {});
+  bewaar();
   tekenClips();
   analyseerWachtrij();
 }
@@ -162,6 +214,7 @@ async function analyseerWachtrij() {
     werkKnoppenBij();
     scoorClips(st.clips);
     for (const x of st.clips) werkClipBij(x);
+    bewaar();
   }
   bezigMetAnalyse = false;
   werkKnoppenBij();
@@ -211,6 +264,7 @@ function maakClipItem(c) {
   const weg = knop('✕', 'Verwijderen', () => {
     st.clips = st.clips.filter((x) => x !== c);
     URL.revokeObjectURL(c.url);
+    if (magBewaren) inRij(() => opslag.wisBestand(c.id)).catch(() => {});
     tekenClips(); werkKnoppenBij(); herbouw();
   });
   knoppen.append(ster, aan, weg);
@@ -224,7 +278,7 @@ function knop(tekst, label, fn) {
   b.addEventListener('click', fn);
   return b;
 }
-function herbouw() { if (st.plan) { clearTimeout(herbouwTimer); herbouwTimer = setTimeout(bouwFilm, 150); } }
+function herbouw() { bewaar(); if (st.plan) { clearTimeout(herbouwTimer); herbouwTimer = setTimeout(bouwFilm, 150); } }
 
 function werkClipBij(c) {
   const e = c.el;
@@ -286,6 +340,8 @@ function bouwFilm() {
     $('status').textContent = e.message;
     return;
   }
+  st.herstelFilm = false;
+  bewaar();
   for (const c of st.clips) c.gebruikt = st.plan.segs.filter((s) => s.clip === c).length;
   speler.laad(st.plan, m, st.inst);
   $('film').classList.toggle('staand', st.inst.formaat === 'staand');
@@ -412,6 +468,49 @@ $('export-stop').addEventListener('click', () => { speler.afbreken = true; });
 
 window.addEventListener('resize', () => { tekenGolf(); tekenTijdlijn(speler.tijd); for (const c of st.clips) if (c.status === 'ok') tekenSpark(c); });
 
+$('nieuw').addEventListener('click', async () => {
+  if (opnemen || !confirm('Nieuwe montage beginnen? De bewaarde kopie in deze app wordt gewist. Je eigen bestanden blijven staan.')) return;
+  clearTimeout(bewaarTimer);
+  bewaarTimer = null;
+  st.muziek = null; st.clips = []; // nog wachtende bestanden worden dan overgeslagen
+  try { if (magBewaren) await inRij(opslag.wisAlles); } catch { alert('Wissen lukte niet. Probeer het opnieuw.'); }
+  await bewaarRij;
+  clearTimeout(bewaarTimer);
+  location.reload();
+});
+
+// vorige montage terugzetten
+async function herstel() {
+  const main = document.querySelector('main');
+  main.inert = true;
+  let m = null, muziek = null;
+  try {
+    if (!await opslag.claimTabblad()) return;
+    m = await opslag.leesMontage();
+    if (m) {
+      Object.assign(st.inst, m.inst);
+      st.seed = m.seed; volgendId = m.volgendId; st.herstelFilm = m.film;
+      for (const c of m.clips) {
+        const file = await opslag.leesBestand(c.id);
+        if (file) st.clips.push({ ...c, file, url: URL.createObjectURL(file), voortgang: 0 });
+      }
+      if (m.muziek) muziek = await opslag.leesBestand('muziek');
+      zetFormulier();
+    }
+    magBewaren = true;
+  } catch (e) {
+    console.warn('herstellen', e); // bijv. privevenster: dan werkt de app zonder bewaren
+  } finally {
+    main.inert = false;
+    scoorClips(st.clips);
+    werkKnoppenBij();
+    toonBewaard();
+  }
+  await Promise.all([muziek && laadMuziek(muziek, true), analyseerWachtrij()]);
+  if (st.herstelFilm && !st.plan && st.muziek?.analyse && !bezigMetAnalyse) bouwFilm();
+}
+
 zetFormulier();
 werkKnoppenBij();
+herstel();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

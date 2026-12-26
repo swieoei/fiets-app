@@ -116,3 +116,5 @@ footer { max-width: 980px; margin: 0 auto; padding: 0 20px 40px; color: var(--za
   .knoppen { grid-column: 1 / -1; justify-content: flex-end; }
 }
 #film.staand { width: auto; height: 70vh; max-width: 100%; }
+.montage-balk { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: var(--zacht); font-size: 14px; padding: 0 4px; }
+.montage-balk .fouttekst { color: var(--fout); }
